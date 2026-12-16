@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Mapping, Sequence
 
 import numpy as np
-from scipy.optimize import least_squares
+from scipy.optimize import least_squares, minimize
 
 from .metrics import aic as _aic
 from .metrics import bic as _bic
@@ -152,61 +152,79 @@ def fit(
     weights: Mapping[str, float] | None = None,
     start: Mapping[str, float] | None = None,
 ) -> FitResult:
-    """Fit the fittable parameters of a model to observed frequencies.
+    """Fit the fittable parameters of a model to observed response statistics.
 
-    Parameters
-    ----------
-    predict:
-        ``parameters -> {response key: probability}``.  Keys not present are
-        treated as zero, so a model may return only the responses it predicts.
-    observed:
-        Observed probability for each response key.  Pass ``counts`` as well when
-        the data are raw counts: that switches on the multinomial likelihood,
-        the chi-square style weighting and AIC/BIC.  Keys the model does not predict are
-        treated as zero; quantities that are *undefined* for some parameter values (a
-        conditional whose conditioning event has probability zero) are penalised rather than
-        evaluated, and counted on the result, so the search stays inside the identifiable
-        region instead of failing on a NaN.
-    specs:
-        The model's parameter specifications; only ``fittable=True`` numeric
-        parameters are varied, the rest stay at their declared defaults.
+    When ``counts`` is supplied the objective is the multinomial negative log-likelihood,
+    so the returned parameters are maximum-likelihood estimates and AIC/BIC are meaningful.
+    Without counts the fitter minimises weighted squared probability residuals. Keys the
+    model does not predict are treated as zero; quantities that are undefined for some
+    parameter values are penalised rather than allowed to produce NaN.
     """
     variable = fittable_parameters(specs)
     keys = list(observed)
+    if not keys:
+        raise ValueError("observed must contain at least one response key")
     defaults = {spec.name: spec.coerce(spec.default) for spec in specs}
     if start:
         defaults.update({key: specs_lookup(specs, key).coerce(value) for key, value in start.items()})
     target = np.array([float(observed[key]) for key in keys], dtype=float)
+    if not np.all(np.isfinite(target)):
+        raise ValueError("observed probabilities must be finite numbers")
+
+    count_values: dict[str, float] = {}
+    raw_counts: np.ndarray | None = None
     if counts is not None:
-        total = float(sum(float(counts.get(key, 0.0)) for key in keys)) or 1.0
-        sigma = np.array(
-            [np.sqrt(max(float(counts.get(key, 0.0)), 1.0)) / total for key in keys], dtype=float
-        )
+        count_values = {key: float(counts.get(key, 0.0)) for key in keys}
+        raw_counts = np.array([count_values[key] for key in keys], dtype=float)
+        if not np.all(np.isfinite(raw_counts)) or np.any(raw_counts < 0.0):
+            raise ValueError("counts must be finite, non-negative numbers")
+        if float(raw_counts.sum()) <= 0.0:
+            raise ValueError("counts must contain at least one positive observation")
+        sigma = np.ones(len(keys), dtype=float)
     elif weights is not None:
         sigma = np.array([1.0 / max(float(weights.get(key, 1.0)), 1e-9) for key in keys], dtype=float)
     else:
         sigma = np.ones(len(keys), dtype=float)
 
-    #: Penalty used when a parameter value makes a prediction undefined.  Some quantities
-    #: genuinely have no value for some parameters - a conditional probability whose
-    #: conditioning event has probability zero, for instance - and a fitter must not be handed
-    #: a NaN (SciPy cannot even start).  Such candidates are given a large finite residual, so
-    #: the search simply avoids that region, and the count is reported on the result.
-    undefined_penalty = 1e3
     undefined_counter = {"count": 0}
+    probability_floor = 1e-12
 
-    def residuals(vector: np.ndarray) -> np.ndarray:
+    def parameters_for(vector: np.ndarray) -> dict:
         parameters = dict(defaults)
         for spec, value in zip(variable, vector):
             parameters[spec.name] = spec.coerce(float(value))
-        predicted = predict(parameters)
-        difference = np.array([float(predicted.get(key, 0.0)) - target[index] for index, key in enumerate(keys)])
-        scaled = difference / sigma
-        undefined = ~np.isfinite(scaled)
+        return parameters
+
+    def probability_vector(vector: np.ndarray) -> tuple[np.ndarray, bool]:
+        predicted = predict(parameters_for(vector))
+        raw = np.array([float(predicted.get(key, 0.0)) for key in keys], dtype=float)
+        undefined = ~np.isfinite(raw) | (raw < -1e-9)
         if undefined.any():
             undefined_counter["count"] += int(undefined.sum())
-            scaled = np.where(undefined, undefined_penalty, scaled)
+        return raw, bool(undefined.any())
+
+    def residual_vector(vector: np.ndarray) -> np.ndarray:
+        raw, undefined = probability_vector(vector)
+        difference = np.where(undefined, 0.0, raw) - target
+        scaled = difference / sigma
+        if undefined:
+            scaled = np.where(undefined, 1e3, scaled)
         return scaled
+
+    def negative_log_likelihood(vector: np.ndarray) -> float:
+        raw, undefined = probability_vector(vector)
+        if undefined:
+            return 1e12 + float(np.dot(vector, vector))
+        probabilities = np.maximum(raw, probability_floor)
+        return -float(np.sum(raw_counts * np.log(probabilities)))
+
+    if raw_counts is not None:
+        def objective(vector: np.ndarray) -> float:
+            return negative_log_likelihood(vector)
+    else:
+        def objective(vector: np.ndarray) -> float:
+            residuals = residual_vector(vector)
+            return float(0.5 * np.sum(residuals * residuals))
 
     if variable:
         initial = np.array([float(spec.coerce(defaults[spec.name])) for spec in variable], dtype=float)
@@ -214,16 +232,31 @@ def fit(
             [(-np.inf if spec.low is None else float(spec.low)) for spec in variable],
             [(np.inf if spec.high is None else float(spec.high)) for spec in variable],
         )
-        solution = least_squares(
-            residuals, initial, bounds=bounds, max_nfev=max_iterations, xtol=tolerance, ftol=tolerance
-        )
-        fitted = dict(defaults)
-        for spec, value in zip(variable, solution.x):
-            fitted[spec.name] = spec.coerce(float(value))
-        cost = float(solution.cost)
-        success = bool(solution.success)
-        message = str(solution.message)
-        iterations = int(solution.nfev)
+        if raw_counts is not None:
+            solution = minimize(
+                objective,
+                initial,
+                method="L-BFGS-B",
+                bounds=list(zip(bounds[0], bounds[1])),
+                options={"maxiter": int(max_iterations), "ftol": tolerance, "gtol": 1e-8},
+            )
+            fitted = parameters_for(solution.x)
+            cost = float(solution.fun)
+            success = bool(solution.success)
+            message = str(solution.message)
+            iterations = int(solution.nfev)
+            backend = "maximum-likelihood"
+        else:
+            solution = least_squares(
+                residual_vector, initial, bounds=bounds, max_nfev=max_iterations,
+                xtol=tolerance, ftol=tolerance,
+            )
+            fitted = parameters_for(solution.x)
+            cost = float(solution.cost)
+            success = bool(solution.success)
+            message = str(solution.message)
+            iterations = int(solution.nfev)
+            backend = "least_squares"
         if undefined_counter["count"]:
             message += (
                 f"; {undefined_counter['count']} parameter values made a prediction undefined "
@@ -231,12 +264,14 @@ def fit(
             )
     else:
         fitted = dict(defaults)
-        cost = float(np.sum(residuals(np.array([])) ** 2))
+        cost = float(objective(np.array([])))
         success = True
         message = "no fittable parameters: the model was evaluated at its defaults"
         iterations = 1
+        backend = "maximum-likelihood" if raw_counts is not None else "least_squares"
 
-    predicted_final = {key: float(predict(fitted).get(key, 0.0)) for key in keys}
+    predicted_map = predict(fitted)
+    predicted_final = {key: float(predicted_map.get(key, 0.0)) for key in keys}
     return FitResult(
         parameters={spec.name: float(fitted[spec.name]) for spec in variable} if variable else {},
         keys=keys,
@@ -246,10 +281,10 @@ def fit(
         success=success,
         message=message,
         iterations=iterations,
-        n_parameters=len(variable) or len(specs),
+        n_parameters=len(variable),
         weights=[float(value) for value in sigma],
-        counts={key: float(value) for key, value in counts.items()} if counts is not None else None,
-        backend="least_squares",
+        counts=count_values if counts is not None else None,
+        backend=backend,
         undefined_values=int(undefined_counter["count"]),
     )
 

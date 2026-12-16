@@ -37,7 +37,12 @@ network access.
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+try:
+    from importlib.metadata import PackageNotFoundError, version as _distribution_version
+
+    __version__ = _distribution_version("qcog")
+except PackageNotFoundError:  # running directly from an uninstalled source checkout
+    __version__ = "0.0.0+source"
 
 from . import analysis, backends, core, experiments, models, viz  # noqa: F401
 from .core import (  # noqa: F401

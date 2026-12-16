@@ -121,3 +121,42 @@ def test_interference_and_sweep_figures():
     assert "interference" in getattr(figure, "_qcog_description")
     table = sweep("x", [0.0, 1.0, 2.0], lambda value: {"metric": value, "other": 2 * value})
     assert "metric" in getattr(sweep_figure(table), "_qcog_description")
+
+
+def test_two_communities_have_complete_blocks_and_one_bridge():
+    adjacency = topology_adjacency(6, "two-communities")
+    half = 3
+    assert np.allclose(adjacency[:half, :half], np.ones((half, half)) - np.eye(half))
+    assert np.allclose(adjacency[half:, half:], np.ones((half, half)) - np.eye(half))
+    cross = [(left, right) for left in range(half) for right in range(half, 6) if adjacency[left, right] > 0]
+    assert cross == [(half - 1, half)]
+    assert np.isclose(adjacency[half - 1, half], 0.3)
+
+
+def test_random_topology_is_reproducible_by_default():
+    assert np.array_equal(topology_adjacency(6, "random"), topology_adjacency(6, "random"))
+    assert not np.array_equal(topology_adjacency(6, "random", seed=1), topology_adjacency(6, "random", seed=2))
+
+
+def test_local_depolarising_rejects_negative_probability():
+    from qcog.experiments import apply_local_depolarising
+
+    rho = np.eye(4, dtype=complex) / 4.0
+    with pytest.raises(ValueError):
+        apply_local_depolarising(rho, -0.1, 0, 2)
+
+
+def test_two_qubit_unitary_embeds_a_gate_on_the_first_edge():
+    from qcog.experiments.population import apply_two_qubit_gate, partial_swap, two_qubit_unitary
+
+    rng = np.random.default_rng(11)
+    vector = rng.normal(size=8) + 1j * rng.normal(size=8)
+    vector /= np.linalg.norm(vector)
+    density = np.outer(vector, vector.conj())
+    gate = partial_swap(0.37)
+    embedded = two_qubit_unitary(gate, topology_adjacency(3, "complete"), 3)
+    assert embedded.shape == (8, 8)
+    assert np.allclose(
+        embedded @ density @ embedded.conj().T,
+        apply_two_qubit_gate(density, gate, 0, 1, 3),
+    )

@@ -37,8 +37,9 @@ qcog fit question-order my_data.json
 ```
 
 The response keys a model predicts are documented by its `predict` method and printed by
-`python -c "from qcog import get_model; print(sorted(get_model('question-order').predict()))"`. Pass `--counts`
-(or the `counts=` argument of `qcog.core.fitting.fit`) to switch on the multinomial likelihood, the
-chi-square-style weighting and AIC/BIC.
+`python -c "from qcog import get_model; print(sorted(get_model('question-order').predict()))"`.
+Pass the `counts=` argument of `qcog.core.fitting.fit` to switch on the multinomial likelihood and
+AIC/BIC. The frequency summaries shipped in `benchmarks.json` overlap, so the demo fits them by
+weighted least squares; the raw `joint_counts` are provided separately for aggregation exercises.
 
 Real data should be attributed to its source: put the citation in your project page, not only in the file.

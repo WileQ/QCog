@@ -72,18 +72,14 @@ def topology_adjacency(num_agents: int, topology: str = "ring", seed: int | None
             adjacency[0, index] = adjacency[index, 0] = 1.0
     elif topology == "two-communities":
         half = num_agents // 2
-        for left in range(half):
-            for right in range(half, num_agents):
-                value = 1.0 if (left in {0} and right in {half}) else 0.0
-                adjacency[left, right] = adjacency[right, left] = value
-        for index in range(half - 1):
-            adjacency[index, index + 1] = adjacency[index + 1, index] = 1.0
-        for index in range(half, num_agents - 1):
-            adjacency[index, index + 1] = adjacency[index + 1, index] = 1.0
-        if half > 1:
-            adjacency[half - 1, half] = adjacency[half, half - 1] = 0.3
+        for left in range(num_agents):
+            for right in range(left + 1, num_agents):
+                if (left < half) == (right < half):
+                    adjacency[left, right] = adjacency[right, left] = 1.0
+        # One weak bridge links the two dense communities.
+        adjacency[half - 1, half] = adjacency[half, half - 1] = 0.3
     elif topology == "random":
-        rng = np.random.default_rng(seed)
+        rng = np.random.default_rng(0 if seed is None else seed)
         upper = rng.random((num_agents, num_agents)) < 0.35
         adjacency = np.triu(upper, 1).astype(float)
         adjacency = adjacency + adjacency.T
@@ -123,11 +119,19 @@ def two_qubit_unitary(gate: np.ndarray, adjacency: np.ndarray, num_agents: int) 
     """Embed a two-qubit gate into the full ``2**n`` space for the first edge.
 
     The full unitary is built by Kronecker products, which is exact and fast for
-    the small registers this module supports.
+    the small registers this module supports. With no edges the identity is returned.
     """
-    if num_agents < adjacency.shape[0]:
-        raise ValueError("adjacency larger than the register")
-    return np.asarray(gate, dtype=complex)
+    matrix = np.asarray(adjacency, dtype=float)
+    if matrix.shape != (num_agents, num_agents):
+        raise ValueError("adjacency must be square and match the register size")
+    gate = np.asarray(gate, dtype=complex)
+    if gate.shape != (4, 4):
+        raise ValueError("the gate must be a two-qubit 4x4 unitary")
+    edges = edge_list(matrix)
+    if not edges:
+        return np.eye(2**num_agents, dtype=complex)
+    left, right = edges[0]
+    return _pair_unitary(gate, left, right, num_agents)
 
 
 def _qubit_axes(qubit: int, num_agents: int) -> tuple[int, int]:
@@ -204,10 +208,10 @@ def apply_local_depolarising(density: np.ndarray, probability: float, qubit: int
     depolarising channel, but it never composes them into whole-register operators,
     which is what keeps ten-agent runs fast.
     """
-    if probability <= 0:
-        return density
     if not 0.0 <= probability <= 1.0:
         raise ValueError("probability must lie in [0, 1]")
+    if probability == 0.0:
+        return density
     tensor = density.reshape([2] * (2 * num_agents))
     row, column = _qubit_axes(qubit, num_agents)
     traced = np.diagonal(tensor, axis1=row, axis2=column).sum(axis=-1)

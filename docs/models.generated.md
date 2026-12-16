@@ -360,11 +360,11 @@ qcog info associative-memory
 
 ### `semantic-ambiguity` - Semantic ambiguity: context fixes a word's sense
 
-*Sentence context rotates the meaning of an ambiguous word; once the sense has been resolved, the context can no longer change it.*
+*Sentence context rotates the meaning of an ambiguous word before the sense question; asking the sense first fixes the answer, and repeating the question reproduces it exactly.*
 
-- **Cognitive question.** How does the surrounding sentence select one sense of an ambiguous word, and why does asking about the sense first lock the interpretation in?
+- **Cognitive question.** How does the surrounding sentence select one sense of an ambiguous word, and why does asking about the sense first make the subsequent answer stable?
 - **Quantum mechanism.** Senses as basis states of a three-level system, context as a unitary transformation acting before the sense question is asked; the order matters because the sense question is a measurement.
-- **Classical baseline.** Context as prior re-weighting: the sense distribution is updated by the context, and the same posterior is available before or after any other judgement.
+- **Classical baseline.** Context as prior re-weighting: the sense distribution is updated by the context, with no measurement back-action when the same sense question is asked again.
 - **Difficulty.** intermediate
 - **Keywords.** semantic ambiguity, context, sense selection, order, language
 

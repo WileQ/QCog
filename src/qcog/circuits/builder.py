@@ -183,13 +183,26 @@ def build_measurement_circuit(
     clbits: Sequence[int] | None = None,
     name: str = "measure",
 ) -> QuantumCircuit:
-    """Standalone circuit that measures ``measurement`` on a fresh register."""
+    """Standalone circuit that measures ``measurement`` on a fresh register.
+
+    ``clbits`` optionally maps the measured support qubits to classical-bit indices.
+    When omitted, the support is mapped to ``0..len(support)-1``.
+    """
     num_qubits = num_qubits or num_qubits_for_dim(measurement.dim)
-    clbits = list(clbits) if clbits is not None else list(range(num_qubits))
     forward, _, _, support = basis_change_gate(measurement, num_qubits)
-    circuit = QuantumCircuit(num_qubits, len(support), name=name)
+    if clbits is None:
+        targets = list(range(len(support)))
+    else:
+        targets = [int(bit) for bit in clbits]
+        if len(targets) != len(support):
+            raise ValueError(
+                f"clbits needs one classical-bit index per measured qubit ({len(support)}), got {len(targets)}"
+            )
+        if any(bit < 0 for bit in targets) or len(set(targets)) != len(targets):
+            raise ValueError("clbits must be distinct non-negative indices")
+    circuit = QuantumCircuit(num_qubits, max(targets) + 1 if targets else 0, name=name)
     circuit.append(forward, list(support))
-    circuit.measure(list(support), list(range(len(support))))
+    circuit.measure(list(support), targets)
     return circuit
 
 
@@ -205,26 +218,33 @@ def build_sequence_circuit(
     """One circuit for the whole interview.
 
     ``mid_circuit_measurement=True`` (default) measures after every question, so
-    the simulator's collapse implements the Lueders update.  ``undo_rotation``
+    the simulator's collapse implements the Lueders update. ``undo_rotation``
     restores the physical frame after each collapse (see the module docstring);
     turning it off reproduces the "kept in the rotated frame" behaviour, which is
     useful for demonstrating why the step matters.
 
-    With ``mid_circuit_measurement=False`` only the last question is measured -
-    that is the classical-like comparison circuit in which every question is put
-    to an untouched belief state.
+    With ``mid_circuit_measurement=False`` the circuit is the classical-like comparison
+    in which only the final question is put to the untouched initial state. Earlier
+    questions contribute no gates because they are not measured or collapsed. For a
+    full sequential joint distribution without mid-circuit measurement, use
+    :func:`build_prefix_circuits`.
     """
     confidence = _preparable_state(state)
     questions = [_require_projective(measurement) for measurement in measurements]
+    if not questions:
+        raise ValueError("at least one question is required")
     num_qubits = num_qubits_for_dim(confidence.dim)
-    layout: list[tuple[int, ...]] = []
     planned = [measurement_qubits(question, num_qubits) for question in questions]
-    total_clbits = sum(len(entry) for entry in planned)
+    measured_plan = planned if mid_circuit_measurement else [planned[-1]]
+    total_clbits = sum(len(entry) for entry in measured_plan)
     circuit = QuantumCircuit(num_qubits, total_clbits, name=name)
     circuit.append(StatePreparation(embed_vector(confidence.amplitudes), label="psi"), range(num_qubits))
+    layout: list[tuple[int, ...]] = []
     for step, question in enumerate(questions):
-        forward, backward, _, support = basis_change_gate(question, num_qubits)
         is_last = step == len(questions) - 1
+        if not mid_circuit_measurement and not is_last:
+            continue
+        forward, backward, _, support = basis_change_gate(question, num_qubits)
         if barriers:
             circuit.barrier()
         circuit.append(forward, list(support))
@@ -236,6 +256,8 @@ def build_sequence_circuit(
             if undo_rotation and not is_last:
                 circuit.append(backward, list(support))
     circuit.metadata["qcog_layout"] = [list(entry) for entry in layout]
+    if not mid_circuit_measurement:
+        circuit.metadata["qcog_measured_questions"] = [questions[-1].name]
     return circuit
 
 
@@ -320,16 +342,29 @@ def build_prefix_circuits(
     name: str = "qcog_prefix",
     measure: bool = True,
 ) -> dict[tuple[str, ...], QuantumCircuit]:
-    """Every prefix circuit needed for a complete joint distribution."""
+    """Every reachable prefix circuit needed for a complete joint distribution.
+
+    Prefixes with zero probability are skipped: they cannot occur and their circuits
+    cannot be prepared. All other prefixes receive a circuit that prepares the
+    post-measurement state explicitly, so no mid-circuit measurement is needed.
+    """
     questions = [_require_projective(measurement) for measurement in measurements]
+    if not questions:
+        raise ValueError("at least one question is required")
     circuits: dict[tuple[str, ...], QuantumCircuit] = {}
     frontier: list[tuple[str, ...]] = [()]
     for step, question in enumerate(questions):
         next_frontier: list[tuple[str, ...]] = []
         for prefix in frontier:
-            circuits[prefix] = build_prefix_circuit(
-                state, questions, prefix, measure=measure, name=f"{name}_{step}"
-            )
+            try:
+                circuit = build_prefix_circuit(
+                    state, questions, prefix, measure=measure, name=f"{name}_{step}"
+                )
+            except ValueError as error:
+                if "probability zero" in str(error):
+                    continue
+                raise
+            circuits[prefix] = circuit
             if step < len(questions) - 1:
                 next_frontier.extend(prefix + (outcome,) for outcome in question.outcomes)
         frontier = next_frontier

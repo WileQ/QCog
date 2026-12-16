@@ -132,3 +132,31 @@ def test_the_generated_site_passes_its_checks():
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "website checks passed" in completed.stdout
+
+
+def test_site_builder_refuses_to_replace_the_repository(tmp_path):
+    from qcog.website import build_site
+
+    with pytest.raises(ValueError, match="refusing"):
+        build_site(ROOT, root=ROOT, models=[], include_examples=False,
+                   include_notebook=False, include_docs=False, include_study=False)
+
+    keep = tmp_path / "keep.txt"
+    keep.write_text("user data", encoding="utf-8")
+    with pytest.raises(ValueError, match="not created by Q-Cog"):
+        build_site(tmp_path, root=ROOT, models=[], include_examples=False,
+                   include_notebook=False, include_docs=False, include_study=False)
+    assert keep.read_text(encoding="utf-8") == "user data"
+
+
+def test_generated_site_can_be_rebuilt_atomically(tmp_path):
+    from qcog.website import build_site
+
+    options = dict(root=ROOT, models=[], include_examples=False, include_notebook=False,
+                   include_docs=False, include_study=False)
+    build_site(tmp_path, **options)
+    assert (tmp_path / ".qcog-generated").exists()
+    assert (tmp_path / "index.html").exists()
+    build_site(tmp_path, **options)
+    assert (tmp_path / ".qcog-generated").exists()
+    assert not list(tmp_path.parent.glob(f".{tmp_path.name}.old-*"))

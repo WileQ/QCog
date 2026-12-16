@@ -640,7 +640,11 @@ class CircuitAndComparisonMixin:
             classical_agreement = 0.0
             if isinstance(analysis.get("classical"), dict):
                 prediction = analysis["classical"].get("prediction", {})
-                for key in ("agreement probability", "coordination probability"):
+                for key in (
+                    "agreement between consecutive labels",
+                    "agreement probability",
+                    "coordination probability",
+                ):
                     if isinstance(prediction, dict) and key in prediction:
                         classical_agreement = float(prediction[key])
             add("agreement between consecutive judgements", agreement, classical_agreement,

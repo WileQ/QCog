@@ -36,6 +36,13 @@ def test_study_runs_and_covers_every_case(study_results):
         assert case["evidence"], case["slug"]
 
 
+def test_sampled_study_cases_match_their_generating_distributions(study_results):
+    results, _ = study_results
+    cases = {case["slug"]: case for case in results["cases"]}
+    for slug in ("question-order", "conjunction-fallacy"):
+        assert 0.0 <= cases[slug]["generation_check"] < 0.05
+
+
 def test_every_case_shows_the_quantum_account_ahead(study_results):
     results, _ = study_results
     for case in results["cases"]:

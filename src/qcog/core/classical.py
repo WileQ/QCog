@@ -272,38 +272,85 @@ def condorcet_jury_probability(individual_accuracy: float, jurors: int) -> float
     return float(total)
 
 
+def _bayesian_action(weights: Sequence[float], signal_bit: int, accuracy: float) -> int:
+    """Action chosen by a rational Bayesian agent with the given posterior weights."""
+    signal_likelihood = accuracy if signal_bit == 0 else 1.0 - accuracy
+    first_score = weights[0] * signal_likelihood
+    second_score = weights[1] * (1.0 - signal_likelihood)
+    if abs(first_score - second_score) <= 1e-15:
+        return signal_bit  # at exact indifference the agent follows its private signal
+    return 0 if first_score > second_score else 1
+
+
 def bayesian_cascade(
     private_signal_accuracy: float,
     decisions: Sequence[str],
     signal: str,
     labels: Sequence[str] = ("A", "B"),
+    *,
+    tremble: float = 0.05,
 ) -> dict:
-    """Classical Bayesian information cascade.
+    """Classical Bayesian social learning from an observed decision history.
 
-    Given the decisions already made, compute the posterior over the true state
-    and the probability that the next agent follows the private signal.  A
-    cascade occurs when the private signal no longer changes the decision.
+    Each agent receives a private signal with the stated accuracy, combines it with the
+    posterior implied by prior decisions, and chooses the posterior-preferred action
+    (following the private signal at an exact tie). A small ``tremble`` probability of a
+    non-optimal action keeps every history well-defined, as in a noisy rational-agent
+    model. The returned ``posterior`` is the probability of the true state named by
+    ``signal`` after the observed decisions. ``cascade_broken_by_private_signal`` is
+    True when the next agent's two possible private signals would lead to different
+    optimal actions.
     """
+    if not 0.0 < private_signal_accuracy < 1.0:
+        raise ValueError("private_signal_accuracy must lie strictly between 0 and 1")
+    if not 0.0 <= tremble < 0.5:
+        raise ValueError("tremble must lie in [0, 0.5)")
+    if len(labels) != 2 or labels[0] == labels[1]:
+        raise ValueError("labels must contain two distinct action labels")
     first_label, second_label = labels
-    if first_label == second_label:
-        raise ValueError("the two labels must differ")
-    prior = 0.5
-    follows_cascade = True
-    for decision in decisions:
-        if decision == signal:
-            follows_cascade = False
-        prior = prior  # decisions are treated as observations in the exact version below
-    counts_first = sum(1 for decision in decisions if decision == first_label)
-    counts_second = len(decisions) - counts_first
-    likelihood = private_signal_accuracy
-    odds = (prior / (1 - prior)) * (likelihood / (1 - likelihood)) ** (counts_first - counts_second)
-    posterior_first = odds / (1 + odds)
-    return {
-        "posterior": posterior_first if signal == first_label else 1 - posterior_first,
-        "cascade_broken_by_private_signal": not follows_cascade,
-        "decision_counts": {first_label: counts_first, second_label: counts_second},
-    }
+    label_index = {first_label: 0, second_label: 1}
+    if signal not in label_index:
+        raise ValueError(f"signal {signal!r} must be one of the labels {list(labels)}")
+    unknown = [decision for decision in decisions if decision not in label_index]
+    if unknown:
+        raise ValueError(f"unknown decision label(s) {unknown}; expected {list(labels)}")
 
+    # Unnormalised likelihoods P(observed decisions | true state) under the rational
+    # Bayesian policy. Normalising after each observed action keeps the recursion stable.
+    weights = [0.5, 0.5]
+    for decision in decisions:
+        target = label_index[decision]
+        policy = [
+            _bayesian_action(weights, signal_bit, private_signal_accuracy)
+            for signal_bit in (0, 1)
+        ]
+        updated = [0.0, 0.0]
+        for true_state in (0, 1):
+            for signal_bit in (0, 1):
+                signal_likelihood = (
+                    private_signal_accuracy
+                    if signal_bit == true_state
+                    else 1.0 - private_signal_accuracy
+                )
+                action_likelihood = (1.0 - tremble) if policy[signal_bit] == target else tremble
+                updated[true_state] += weights[true_state] * signal_likelihood * action_likelihood
+        total = sum(updated)
+        if total <= 0.0:
+            raise ValueError("the observed decision history has zero probability under this model")
+        weights = [value / total for value in updated]
+
+    next_actions = [
+        _bayesian_action(weights, signal_bit, private_signal_accuracy)
+        for signal_bit in (0, 1)
+    ]
+    private_signal_matters = next_actions[0] != next_actions[1]
+    counts_first = sum(1 for decision in decisions if decision == first_label)
+    return {
+        "posterior": float(weights[label_index[signal]]),
+        "cascade_broken_by_private_signal": bool(private_signal_matters),
+        "in_cascade": bool(not private_signal_matters),
+        "decision_counts": {first_label: counts_first, second_label: len(decisions) - counts_first},
+    }
 
 def symmetric_mixed_equilibrium(payoff_matrix) -> dict:
     """Symmetric mixed-strategy equilibrium of a two-by-two symmetric game.

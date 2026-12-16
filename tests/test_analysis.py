@@ -137,3 +137,48 @@ def test_mixed_state_interference_uses_effects():
     second = question(np.pi / 2, 0.0, "B")
     report = interference_decomposition(state, first, second)
     assert report.max_abs_interference < 1e-9  # an incoherent state has no interference
+
+
+def test_povm_first_interference_totals_are_the_actual_probabilities():
+    state = amplitudes(1, 1)
+    first = unsharp_question(0.9, 0.5, 0.0, "A")
+    second = unsharp_question(1.4, 0.8, 0.0, "B")
+    report = interference_decomposition(state, first, second)
+    direct_second = run_sequence(state, [second]).marginal("B")
+    assert report.check()
+    for outcome, value in direct_second.items():
+        assert np.isclose(report.totals[outcome], value, atol=1e-12)
+        assert np.isclose(report.direct[outcome] + report.interference[outcome], value, atol=1e-12)
+    assert report.cross_terms == {}
+
+
+def test_schmidt_coefficients_use_the_valid_qiskit_api(monkeypatch):
+    import qiskit.quantum_info as quantum_info
+    from qcog.analysis.entanglement import _schmidt_coefficients
+
+    original = quantum_info.schmidt_decomposition
+    calls = []
+
+    def spy(state, qargs):
+        calls.append((state, list(qargs)))
+        return original(state, qargs)
+
+    monkeypatch.setattr(quantum_info, "schmidt_decomposition", spy)
+    coefficients = _schmidt_coefficients(bell_state())
+    assert calls and calls[0][1] == [1]
+    assert np.allclose(coefficients, [np.sqrt(0.5), np.sqrt(0.5)])
+
+
+def test_order_delta_is_given_by_yes_minus_no():
+    state = basis_state(0, 2)
+    first = question(0.955, 0.0, "A")
+    second = question(np.pi / 2, 0.0, "B")
+    report = order_effect(
+        run_sequence(state, [first, second]),
+        run_sequence(state, [second, first]),
+        "A",
+        "B",
+    )
+    expected = report.conditional_first_order["yes"]["yes"] - report.conditional_first_order["no"]["yes"]
+    assert expected > 0.0
+    assert np.isclose(report.delta_first_order, expected)

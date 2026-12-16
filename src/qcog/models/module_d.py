@@ -530,7 +530,7 @@ class CollectiveJudgment(PopulationModel):
         bell[-1, -1] = np.sin(angle) ** 2
         bell[0, -1] = bell[-1, 0] = np.cos(angle) * np.sin(angle)
         mixed = correlation * bell + (1 - correlation) * product
-        votes = [local_question(PI, index, count, f"judge {index + 1}", ("no", "yes"),
+        votes = [local_question(0.0, index, count, f"judge {index + 1}", ("no", "yes"),
                                 description=f"vote of judge {index + 1}")
                  for index in range(count)]
         from ..core.states import CognitiveState
@@ -787,41 +787,47 @@ class InformationCascades(Model):
                 in_favour = sum(1 for decision in history if decision == "adopt")
                 imbalance = (in_favour - (len(history) - in_favour)) / len(history)
             social = float(parameters["social_pressure"]) * imbalance
+            phase = float(parameters["phase"])
             state = amplitudes(
                 np.cos(angle / 2 + social / 2),
-                np.exp(1j * float(parameters["phase"])) * np.sin(angle / 2 + social / 2),
+                np.exp(1j * phase) * np.sin(angle / 2 + social / 2),
                 label=f"agent {index + 1}",
             )
             signal = measurement_for(angle, "private signal", ("supportive", "against"),
                                      "the agent's own evidence")
             group = measurement_for(PI / 2 + social, "social context", ("crowd adopts", "crowd rejects"),
                                     "the observed behaviour of the group")
-            questions = [signal, group] if order == "signal first" else [group, signal]
-            result = engine.run(state, questions)
-            alone = engine.run(
-                amplitudes(np.cos(angle / 2), np.exp(1j * float(parameters["phase"])) * np.sin(angle / 2)),
-                [signal],
+            decision_question = measurement_for(
+                angle, "decision", ("adopt", "reject"), "the final adoption decision"
             )
-            decision_marginal = result.marginal(questions[-1].name)
-            alone_probability = alone.marginal("private signal")["supportive"]
-            decision = "adopt" if decision_marginal[questions[-1].outcomes[0]] >= 0.5 else "reject"
+            questions = [signal, group] if order == "signal first" else [group, signal]
+            result = engine.run(state, questions + [decision_question])
+            alone = engine.run(
+                amplitudes(np.cos(angle / 2), np.exp(1j * phase) * np.sin(angle / 2)),
+                [decision_question],
+            )
+            decision_marginal = result.marginal("decision")
+            alone_probability = alone.marginal("decision")["adopt"]
+            decision = "adopt" if decision_marginal["adopt"] >= 0.5 else "reject"
             history.append(decision)
             records.append(
                 {
                     "agent": index + 1,
                     "observed imbalance": round(imbalance, 4),
-                    "p(adopt)": round(float(decision_marginal[questions[-1].outcomes[0]]), 6),
+                    "p(adopt)": round(float(decision_marginal["adopt"]), 6),
                     "decision": decision,
                     "first question": questions[0].name,
-                    "p(supportive | signal alone)": round(float(alone_probability), 6),
+                    "p(adopt | decision alone)": round(float(alone_probability), 6),
                     "group influence": round(
-                        abs(float(decision_marginal[questions[-1].outcomes[0]]) - float(alone_probability)), 6
+                        abs(float(decision_marginal["adopt"]) - float(alone_probability)), 6
                     ),
                 }
             )
         adoptions = sum(1 for decision in history if decision == "adopt")
         cascade_start = _cascade_start(records)
-        classical = bayesian_cascade(float(parameters["signal_accuracy"]), history, "adopt")
+        classical = bayesian_cascade(
+            float(parameters["signal_accuracy"]), history, "adopt", labels=("adopt", "reject")
+        )
         return {
             "decisions": records,
             "summary": {
@@ -900,7 +906,9 @@ class InformationCascades(Model):
             return rows
         accuracy = float(options["signal_accuracy"])
         decisions = [entry["decision"] for entry in result.analysis.get("decisions", [])]
-        posterior = bayesian_cascade(accuracy, decisions, "adopt")["posterior"]
+        posterior = bayesian_cascade(
+            accuracy, decisions, "adopt", labels=("adopt", "reject")
+        )["posterior"]
         for row in rows:
             if row["metric"] == "adoption share":
                 row["baseline"] = round(float(posterior), 6)

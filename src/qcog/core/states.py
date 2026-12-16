@@ -68,6 +68,9 @@ class CognitiveState:
             raise ValueError("density matrix must be square")
         if not is_hermitian(self.density, 1e-8):
             raise ValueError("density matrix must be Hermitian")
+        eigenvalues = np.linalg.eigvalsh((self.density + self.density.conj().T) / 2.0)
+        if float(np.min(eigenvalues)) < -1e-8:
+            raise ValueError("density matrix must be positive semidefinite")
         trace = float(np.real(np.trace(self.density)))
         if abs(trace - 1.0) > 1e-6:
             raise ValueError(f"density matrix must have unit trace, got {trace!r}")
@@ -194,15 +197,30 @@ class CognitiveState:
 
         ``dims`` describes the tensor structure (defaults to qubits).
         """
-        from qiskit.quantum_info import partial_trace as _pt
+        from qiskit.quantum_info import DensityMatrix, partial_trace as _pt
 
         if dims is None:
             size = num_qubits_for_dim(self.dim)
             if 2**size != self.dim:
                 raise ValueError("partial trace requires a power-of-two dimension or explicit dims")
             dims = [2] * size
-        reduced = _pt(self.density, qargs=[q for q in range(len(dims)) if q not in set(keep)])
-        return CognitiveState.from_density(np.asarray(reduced.data), label=f"{self.label}|keep{tuple(keep)}")
+        else:
+            dims = [int(dimension) for dimension in dims]
+        if not dims or any(dimension <= 0 for dimension in dims):
+            raise ValueError("dims must contain positive subsystem dimensions")
+        if int(np.prod(dims)) != self.dim:
+            raise ValueError(f"the product of dims ({int(np.prod(dims))}) must equal the state dimension ({self.dim})")
+        keep_indices = [int(index) for index in keep]
+        if not keep_indices:
+            raise ValueError("keep must contain at least one subsystem")
+        if len(set(keep_indices)) != len(keep_indices):
+            raise ValueError("keep must not contain duplicate subsystem indices")
+        if any(index < 0 or index >= len(dims) for index in keep_indices):
+            raise ValueError(f"keep indices must lie in 0..{len(dims) - 1}")
+        state = DensityMatrix(self.density, dims=dims)
+        traced_out = [index for index in range(len(dims)) if index not in set(keep_indices)]
+        reduced = _pt(state, traced_out) if traced_out else state
+        return CognitiveState.from_density(np.asarray(reduced.data), label=f"{self.label}|keep{tuple(keep_indices)}")
 
     # -------------------------------------------------------------- serialisation
     def to_dict(self) -> dict:

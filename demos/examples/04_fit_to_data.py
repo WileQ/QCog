@@ -9,9 +9,10 @@ Look at how far the fitted parameters moved from their defaults, and at whether 
 beats the classical one on the same data.
 
 The data file used here is *illustrative synthetic data* shaped after the
-qualitative pattern reported in the literature; see ``data/README.md``.  Its purpose
-is to demonstrate the fitting and model-comparison workflow, not to make an
-empirical claim.
+qualitative pattern reported in the literature; see ``src/qcog/data/README.md``. Its purpose
+is to demonstrate the fitting workflow, not to make an empirical claim. The file
+stores overlapping summary frequencies, so it fits them by weighted least squares;
+AIC/BIC require raw category counts.
 """
 
 from __future__ import annotations
@@ -31,7 +32,6 @@ bundle = json.loads(data_path.read_text(encoding="utf-8"))
 dataset = bundle["question_order_illustrative"]
 
 observed = dataset["frequencies"]
-counts = dataset["counts"]
 print(f"Dataset: {dataset['name']}")
 print(f"Provenance: {dataset['provenance']}")
 print(f"Responses: {len(observed)}")
@@ -40,7 +40,7 @@ print()
 model = get_model("question-order")
 
 # The quantum model, with its own two fittable angles.
-quantum_fit = fit(lambda parameters: model.predict(parameters), observed, model.params, counts=counts)
+quantum_fit = fit(lambda parameters: model.predict(parameters), observed, model.params)
 print("Quantum model:", quantum_fit.summary())
 print(quantum_fit.table().to_string(index=False))
 print()
@@ -69,14 +69,14 @@ def classical_predict(parameters):
     }
 
 
-classical_fit = fit(classical_predict, observed, classical_specs, counts=counts)
+classical_fit = fit(classical_predict, observed, classical_specs)
 print("Classical baseline:", classical_fit.summary())
 print()
 
 comparison = compare_fits(quantum_fit, classical_fit)
 print("Comparison:", comparison["verdict"])
-print("AIC (quantum):", round(quantum_fit.aic, 2), " AIC (classical):", round(classical_fit.aic, 2))
+print("RMSE (quantum):", round(quantum_fit.rmse, 4), " RMSE (classical):", round(classical_fit.rmse, 4))
 print()
-print("Read the verdict carefully: an information criterion is not proof. The model's")
-print("own caveats say so, and the QQ equality - which involves no fitted parameter -")
-print("is the sharper test of the two accounts.")
+print("This illustrative file stores overlapping summary frequencies, so it does not")
+print("supply raw category counts for AIC/BIC. The QQ equality - which involves no")
+print("fitted parameter - is the sharper test of the two accounts.")

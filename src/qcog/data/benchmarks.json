@@ -13,18 +13,6 @@
       "sharpness": 1.0,
       "decoherence": 0.0
     },
-    "counts": {
-      "AB: p(A=yes)": 400,
-      "AB: p(B=yes)": 400,
-      "AB: p(B=yes|A=yes)": 386,
-      "AB: p(B=yes|A=no)": 14,
-      "BA: p(B=yes)": 400,
-      "BA: p(A=yes)": 400,
-      "BA: p(A=yes|B=yes)": 335,
-      "BA: p(A=yes|B=no)": 65,
-      "QQ: agreement AB": 400,
-      "QQ: agreement BA": 400
-    },
     "frequencies": {
       "AB: p(A=yes)": 0.965,
       "AB: p(B=yes)": 0.65,
@@ -36,6 +24,16 @@
       "BA: p(A=yes|B=yes)": 0.6836,
       "BA: p(A=yes|B=no)": 0.3077,
       "QQ: agreement BA": 0.685
+    },
+    "joint_counts": {
+      "AB: yes, yes": 252,
+      "AB: yes, no": 134,
+      "AB: no, yes": 8,
+      "AB: no, no": 6,
+      "BA: yes, yes": 229,
+      "BA: yes, no": 106,
+      "BA: no, yes": 20,
+      "BA: no, no": 45
     }
   },
   "conjunction_illustrative": {

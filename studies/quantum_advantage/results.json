@@ -5,40 +5,41 @@
       "title": "Question order: the classical model cannot hold both orders",
       "phenomenon": "Two survey questions - satisfaction with the economy and voting intention - asked in both orders.",
       "sense": "S1 imposed impossibility (and S3: it predicts the held-out order too)",
-      "data": "4000 simulated respondents, half in each order (seed fixed)",
-      "models": "quantum: the question-order model (state angle, two question angles); classical: one joint distribution (two marginals), the only classical option",
+      "data": "4000 simulated respondents (2000 in each order, seed fixed)",
+      "models": "quantum: the question-order model (state angle, two question angles); classical: a full three-parameter single joint distribution",
       "metrics": [
         {
           "metric": "prediction error on the order it was not fitted to",
-          "quantum": 0.11561919422637518,
-          "classical": 0.36409026671317674,
+          "quantum": 0.06471002953675527,
+          "classical": 0.07847495373958632,
           "favours": "quantum",
           "direction": "lower"
         },
         {
           "metric": "law-of-total-probability violation",
-          "quantum": 0.10137375000000001,
+          "quantum": 0.14950000000000008,
           "classical": 0.0,
           "favours": "quantum",
           "direction": "higher"
         },
         {
           "metric": "reversed-order quantities predicted within 0.05",
-          "quantum": 1.0,
-          "classical": 0.0,
+          "quantum": 2.0,
+          "classical": 1.0,
           "favours": "quantum",
           "plot": false,
           "direction": "higher"
         }
       ],
       "evidence": [
-        "The observed data satisfy the QQ equality - same-answer agreement 0.875 in one order and 0.873 in the other (difference +0.002) - which is a parameter-free prediction of the quantum account.",
-        "A classical model answers both questions from one joint distribution, which forces the marginal of the first question to be identical in both orders. The data differ by 0.101 (computed exactly from the generating model: 0.145, so the sampled estimate is within sampling error), and that family is excluded - not out-fitted, excluded.",
-        "The quantum model, fitted on one order only, predicts the other order to 0.1156; the classical model's error there is 0.3641.",
-        "Held-out error over 3 of 4 reversed-order quantities; 1 of them is undefined at the fitted parameters, which the study excludes and reports rather than hiding.",
-        "Fitting the quantum model needed 3 parameters and encountered 0 parameter values at which a conditional probability is undefined (the fitter penalises those and stays in the identifiable region).",
-        "the quantum model is favoured (lower AIC)"
+        "The observed data satisfy the QQ equality - same-answer agreement 0.897 in one order and 0.890 in the other (difference +0.007) - which is a parameter-free prediction of the quantum account.",
+        "The sampled A-then-B marginal of A and the BA reconstruction differ by 0.150 (the generating model gives 0.145). A classical single joint distribution forces this difference to zero, so that family is excluded rather than merely out-fitted.",
+        "The quantum model, fitted on A-then-B alone, predicts the four held-out BA joint frequencies to RMSE 0.0647; the classical single-joint model's error is 0.0785.",
+        "Held-out error covers 4 of 4 BA joint probabilities. The largest absolute sampling deviation from the generating probabilities is 0.0088.",
+        "Fitting the quantum model needed 3 free parameters and encountered 8 undefined prediction values during the search.",
+        "The classical competitor has three free parameters and fits the same A-then-B joint table; it is not an independence model chosen to fail."
       ],
+      "generation_check": 0.00878262401719572,
       "not_shown": "A classical model *with different joints for the two orders* is not excluded by these numbers; it is a different model, needs more parameters, and has no reason to satisfy the QQ equality that this one does.",
       "figure_title": "Question order: held-out prediction error and the classical identity that fails",
       "slug": "question-order",
@@ -48,12 +49,12 @@
       "title": "Conjunction fallacy: the classical bound is violated, not merely missed",
       "phenomenon": "The probability that Linda is 'a bank teller and a feminist' exceeds the probability that she is 'a bank teller'.",
       "sense": "S1 imposed impossibility",
-      "data": "1500 simulated respondents (seed fixed)",
+      "data": "3000 simulated respondents (1500 per wording, seed fixed)",
       "models": "quantum: one belief state with a relative phase; classical: any probability space, in which p(A and B) can never exceed min(p(A), p(B))",
       "metrics": [
         {
           "metric": "p(A and B) above the classical bound",
-          "quantum": 0.12466666666666668,
+          "quantum": 0.252,
           "classical": 0.0,
           "favours": "quantum",
           "direction": "higher"
@@ -61,16 +62,19 @@
         {
           "metric": "residual of the best possible classical model",
           "quantum": 0.0,
-          "classical": 0.12466666666666668,
+          "classical": 0.252,
           "favours": "quantum",
           "direction": "lower"
         }
       ],
       "evidence": [
-        "Observed: p(feminist) = 0.473, p(bank teller) = 0.201, conjunction = 0.326. The classical bound is 0.201, so the conjunction exceeds it by +0.125.",
-        "A classical model is free in the two marginals but cannot produce a conjunction above their minimum, so its residual on these data is at least 0.125.",
-        "The quantum model fits with 1 parameters (RMSE 0.2360); the same model with independent attributes satisfies the bound exactly, which shows the effect comes from incompatible questions rather than from uncertainty."
+        "Observed: p(feminist) = 0.900, p(bank teller) = 0.378, conjunction = 0.630. The classical bound is 0.378, so the conjunction exceeds it by +0.252.",
+        "The conjunction frequency and the single-conjunct frequency come from independent simulated wording groups, each drawn from the model's actual response distribution.",
+        "A classical model is free in the two marginals but cannot produce a conjunction above their minimum, so its residual on these data is at least 0.252.",
+        "The quantum model fits with 1 parameters (RMSE 0.0187); the same model with independent attributes satisfies the bound exactly, which shows the effect comes from incompatible questions rather than from uncertainty.",
+        "The largest absolute sampling deviation from the generating probabilities is 0.0166."
       ],
+      "generation_check": 0.016602100284609955,
       "not_shown": "The violation requires the two questions to be incompatible; with independent attributes the classical bound holds exactly, and the model demonstrates that itself.",
       "figure_title": "Conjunction fallacy: excess over the bound the classical account cannot pass",
       "slug": "conjunction-fallacy",
@@ -93,14 +97,14 @@
         {
           "metric": "sure-thing violation: the design against the best factorised state",
           "quantum": 0.28783151775108495,
-          "classical": 1.1102230246251565e-16,
+          "classical": 2.220446049250313e-16,
           "favours": "quantum",
           "direction": "higher"
         }
       ],
       "evidence": [
         "Cooperation when the opponent is unknown is 0.988; the sure-thing prediction (the branch mixture) is 0.700, a violation of +0.288.",
-        "Two hundred random two-qubit states - product and entangled, including maximally entangled ones - produce a largest violation of 1.11e-16. The effect is not a matter of choosing a better entangled state; it requires a representation in which the two branches add to the *same* decision state.",
+        "Two hundred random two-qubit states - product and entangled, including maximally entangled ones - produce a largest violation of 2.22e-16. The effect is not a matter of choosing a better entangled state; it requires a representation in which the two branches add to the *same* decision state.",
         "That is a statement about representations, and it is checked here rather than asserted."
       ],
       "not_shown": "This says the effect needs a non-reducible representation, not that people use one.",
@@ -117,23 +121,23 @@
       "metrics": [
         {
           "metric": "observed vote-count variance",
-          "quantum": 5.91894375,
-          "classical": 1.4828491071428573,
+          "quantum": 5.7638899375,
+          "classical": 1.4618414196428569,
           "favours": "quantum",
           "direction": "higher"
         },
         {
           "metric": "log-likelihood relative to the best fit",
           "quantum": 0.0,
-          "classical": -5093.749321444044,
+          "classical": -4946.366076668339,
           "favours": "quantum",
           "direction": "higher"
         }
       ],
       "evidence": [
-        "The count distribution has mean 4.87 and variance 5.92; the independent model with the same mean is forced to a variance of 1.48.",
-        "A chi-square test of the counts against that independent model: statistic 393828.2 with 7 degrees of freedom, p = 0.00e+00 - rejected, and the only thing that rejects it is a single number the quantum parameter controls.",
-        "Fitted likelihoods: independent -11780.0, quantum -6686.2 (accuracy 0.70, correlation 0.50), beta-binomial -7272.9 (mean 0.65, concentration 0.89).",
+        "The count distribution has mean 4.92 and variance 5.76; the independent model with the same mean is forced to a variance of 1.46.",
+        "A chi-square test of the counts against that independent model: statistic 426932.5 with 7 degrees of freedom, p = 0.00e+00 - rejected, and the only thing that rejects it is a single number the quantum parameter controls.",
+        "Fitted likelihoods: independent -11592.5, quantum -6646.2 (accuracy 0.70, correlation 0.50), beta-binomial -7243.7 (mean 0.65, concentration 0.89).",
         "The analytic count distribution the study fits is the one the model itself produces (largest difference 1.11e-16)."
       ],
       "not_shown": "The beta-binomial matches the counts as well as the quantum model does - the classical account can be patched with an ad-hoc over-dispersion parameter, and this study says so. What it cannot do is tie that parameter to anything else: the quantum state yields the over-dispersion and the question-order effects of the same respondents, while a count model says nothing about the order in which the questions were asked.",
@@ -154,24 +158,24 @@
         "ylabel": "probability",
         "series": {
           "observed groups": [
-            0.154,
-            0.0015,
-            0.0135,
-            0.0465,
-            0.1095,
-            0.168,
-            0.1275,
-            0.3795
+            0.147,
+            0.00125,
+            0.012,
+            0.0455,
+            0.1135,
+            0.1655,
+            0.12975,
+            0.3855
           ],
           "independent judges": [
-            0.00024352132538303626,
-            0.0038909169327613134,
-            0.02664343001671609,
-            0.10135747995808168,
-            0.23135171568392143,
-            0.31684064977955084,
-            0.24106633259897822,
-            0.07860595370460735
+            0.0002043580032873846,
+            0.003384275638765852,
+            0.02401944783503453,
+            0.09470824875612348,
+            0.22405974801890455,
+            0.3180468734771051,
+            0.2508106149338024,
+            0.08476643333697674
           ],
           "quantum fit (accuracy 0.70, correlation 0.50)": [
             0.15010935000000003,
@@ -186,7 +190,7 @@
         }
       },
       "uncertainty": {
-        "statistic": 393828.1897040619,
+        "statistic": 426932.5233945686,
         "dof": 7,
         "p_value": 0.0
       },

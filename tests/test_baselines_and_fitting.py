@@ -142,3 +142,43 @@ def test_model_predictions_are_fittable():
     assert len(predictions) >= 8
     assert all(0.0 <= value <= 1.0 for value in predictions.values())
     assert np.isclose(predictions["QQ: agreement AB"], predictions["QQ: agreement BA"], atol=1e-9)
+
+
+def test_bayesian_cascade_posterior_depends_on_the_observed_history():
+    empty = bayesian_cascade(0.65, [], "adopt", ("adopt", "reject"))
+    adopts = bayesian_cascade(0.65, ["adopt", "adopt"], "adopt", ("adopt", "reject"))
+    rejects = bayesian_cascade(0.65, ["reject", "reject"], "adopt", ("adopt", "reject"))
+    assert np.isclose(empty["posterior"], 0.5)
+    assert adopts["posterior"] > 0.5 > rejects["posterior"]
+    assert np.isclose(adopts["posterior"] + rejects["posterior"], 1.0)
+    assert adopts["in_cascade"] and rejects["in_cascade"]
+    noisy_history = bayesian_cascade(0.65, ["reject", "reject", "adopt"], "adopt", ("adopt", "reject"))
+    assert 0.0 < noisy_history["posterior"] < 1.0
+    with pytest.raises(ValueError):
+        bayesian_cascade(0.65, ["unknown"], "adopt", ("adopt", "reject"))
+
+
+def test_fitting_with_counts_maximises_the_multinomial_likelihood():
+    observed = {"p": 0.3, "q": 0.7}
+    counts = {"p": 30.0, "q": 70.0}
+    specs = (ParamSpec("x", "float", 0.5, low=0.01, high=0.99, fittable=True),)
+
+    def predict(parameters):
+        return {"p": parameters["x"], "q": 1.0 - parameters["x"]}
+
+    result = fit(predict, observed, specs, counts=counts)
+    assert result.success
+    assert np.isclose(result.parameters["x"], 0.3, atol=1e-6)
+    assert result.backend == "maximum-likelihood"
+    assert result.n_parameters == 1
+    expected_ll = 30 * np.log(0.3) + 70 * np.log(0.7)
+    assert np.isclose(result.log_likelihood, expected_ll, atol=1e-5)
+    assert np.isclose(result.aic, 2 - 2 * result.log_likelihood, atol=1e-9)
+
+
+def test_fixed_parameters_do_not_count_as_free_parameters():
+    specs = (ParamSpec("fixed", "float", 0.4, fittable=False),)
+    result = fit(lambda _: {"p": 0.4, "q": 0.6}, {"p": 0.4, "q": 0.6}, specs,
+                 counts={"p": 40, "q": 60})
+    assert result.n_parameters == 0
+    assert result.parameters == {}

@@ -125,15 +125,19 @@ def _delta(conditional: Mapping[str, Mapping[str, float]]) -> float:
     outcomes are not literally labelled "yes"/"no", so the same measure works for
     any dichotomous pair of questions.
     """
-    first_outcomes = sorted(conditional)
+    first_outcomes = list(conditional)
     if len(first_outcomes) != 2:
         return float("nan")
     second_outcomes = conditional[first_outcomes[0]]
     if not second_outcomes:
         return float("nan")
     target = "yes" if "yes" in second_outcomes else max(second_outcomes, key=lambda key: second_outcomes[key])
-    high = conditional[first_outcomes[0]].get(target, float("nan"))
-    low = conditional[first_outcomes[1]].get(target, float("nan"))
+    positive = "yes" if "yes" in conditional else first_outcomes[0]
+    negative = "no" if "no" in conditional and "no" != positive else next(
+        outcome for outcome in first_outcomes if outcome != positive
+    )
+    high = conditional[positive].get(target, float("nan"))
+    low = conditional[negative].get(target, float("nan"))
     return float(high - low)
 
 

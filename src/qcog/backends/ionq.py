@@ -1,10 +1,10 @@
 """Optional execution on IonQ backends through the official Qiskit provider.
 
 Q-Cog is fully runnable on a free local simulator; this module exists because the
-same circuits should be portable to IonQ without a rewrite, and
-because the re-preparation compilation in
-:func:`qcog.circuits.builder.sequence_circuit_with_repreparation` avoids relying
-on hardware mid-circuit measurement.
+same circuits should be portable to IonQ without a rewrite. When mid-circuit
+measurement is unavailable, the backend executes the deterministic prefix circuits
+from :func:`qcog.circuits.builder.build_prefix_circuits` instead of pretending that
+a single unmeasured circuit carries a joint distribution.
 
 Usage
 -----
@@ -78,35 +78,95 @@ class IonQBackend:
         mid_circuit_measurement: bool = False,
         **metadata,
     ) -> SequentialResult:
-        """Submit the compiled circuit and decode the returned counts.
+        """Submit the compiled interview and decode the returned counts.
 
-        ``mid_circuit_measurement=False`` is the safe default for hardware: the
-        circuit then prepares each post-measurement state explicitly.
+        With ``mid_circuit_measurement=False`` (the hardware-safe default), one
+        deterministic prefix circuit is submitted per reachable answer prefix and the
+        conditional distributions are combined into the sequential joint distribution.
         """
+        if shots <= 0:
+            raise ValueError("shots must be a positive integer")
         from qiskit import transpile
+
+        from .aer import _assemble_prefix_result
 
         confidence = as_state(state)
         questions = list(measurements)
-        circuit = build_sequence_circuit(
-            confidence, questions, mid_circuit_measurement=mid_circuit_measurement
-        )
+        if not questions:
+            raise ValueError("at least one question is required")
+        names = [question.name for question in questions]
+        if len(set(names)) != len(names):
+            raise ValueError(f"question names must be unique within one interview, got {names}")
         device = self._provider_backend()
-        compiled = transpile(circuit, backend=device, optimization_level=3, seed_transpiler=seed)
-        job = device.run(compiled, shots=shots)
-        counts = job.result().get_counts()
-        joint_counts = decode_counts(
-            counts, questions, num_qubits_for_dim(confidence.dim), circuit.metadata.get("qcog_layout")
-        )
-        joint = {key: value / shots for key, value in joint_counts.items()}
-        return SequentialResult(
-            order=tuple(question.name for question in questions),
-            outcomes={question.name: tuple(question.outcomes) for question in questions},
-            joint=joint,
+        num_qubits = num_qubits_for_dim(confidence.dim)
+        import time
+
+        started = time.perf_counter()
+        if mid_circuit_measurement:
+            circuit = build_sequence_circuit(
+                confidence, questions, mid_circuit_measurement=True
+            )
+            compiled = transpile(circuit, backend=device, optimization_level=3, seed_transpiler=seed)
+            job = device.run(compiled, shots=shots)
+            counts = job.result().get_counts()
+            joint_counts = decode_counts(
+                counts, questions, num_qubits, circuit.metadata.get("qcog_layout")
+            )
+            joint = {key: value / shots for key, value in joint_counts.items()}
+            duration = time.perf_counter() - started
+            return SequentialResult(
+                order=tuple(question.name for question in questions),
+                outcomes={question.name: tuple(question.outcomes) for question in questions},
+                joint=joint,
+                backend=f"ionq[{self.backend_name}]",
+                shots=shots,
+                seed=seed,
+                counts=joint_counts,
+                duration_seconds=duration,
+                noise=None,
+                metadata={
+                    **metadata,
+                    "circuit": circuit_statistics(compiled),
+                    "ionq": True,
+                    "backend_name": self.backend_name,
+                    "mid_circuit_measurement": True,
+                    "measurements": {question.name: question for question in questions},
+                },
+            )
+
+        from ..circuits.builder import build_prefix_circuits
+
+        circuits = build_prefix_circuits(confidence, questions, measure=True)
+        conditionals: dict[tuple[str, ...], dict[str, float]] = {}
+        source_statistics: list[dict] = []
+        for prefix, circuit in circuits.items():
+            compiled = transpile(circuit, backend=device, optimization_level=3, seed_transpiler=seed)
+            raw_counts = device.run(compiled, shots=shots).result().get_counts()
+            question = questions[len(prefix)]
+            decoded = decode_counts(
+                raw_counts, [question], num_qubits, circuit.metadata.get("qcog_layout")
+            )
+            conditionals[prefix] = {
+                outcome: sum(count for key, count in decoded.items() if key == (outcome,)) / shots
+                for outcome in question.outcomes
+            }
+            if len(source_statistics) < 8:
+                source_statistics.append(circuit_statistics(compiled))
+        duration = time.perf_counter() - started
+        return _assemble_prefix_result(
+            questions,
+            conditionals,
             backend=f"ionq[{self.backend_name}]",
             shots=shots,
             seed=seed,
-            counts=joint_counts,
-            noise=None,
-            metadata={**metadata, "circuit": circuit_statistics(compiled), "ionq": True,
-                      "backend_name": self.backend_name},
+            duration=duration,
+            metadata={
+                **metadata,
+                "ionq": True,
+                "backend_name": self.backend_name,
+                "mid_circuit_measurement": False,
+                "num_prefix_circuits": len(circuits),
+                "sources": source_statistics,
+                "measurements": {question.name: question for question in questions},
+            },
         )

@@ -142,3 +142,33 @@ def test_bell_state_entropy():
 
 def test_maximally_mixed_has_maximal_entropy():
     assert np.isclose(maximally_mixed(2).entropy, 1.0)
+
+
+def test_non_positive_semidefinite_density_is_rejected():
+    from qcog.core.states import CognitiveState
+
+    with pytest.raises(ValueError, match="positive semidefinite"):
+        CognitiveState.from_density(np.diag([2.0, -1.0]))
+
+
+def test_partial_trace_respects_explicit_subsystem_dimensions():
+    from qcog.core.states import CognitiveState
+
+    state_6 = CognitiveState.from_density(np.eye(6, dtype=complex) / 6.0)
+    reduced_3 = state_6.partial_trace([0], dims=[3, 2])
+    assert reduced_3.density.shape == (3, 3)
+    assert np.allclose(reduced_3.density, np.eye(3) / 3.0)
+
+    state_8 = CognitiveState.from_density(np.eye(8, dtype=complex) / 8.0)
+    reduced_2 = state_8.partial_trace([0], dims=[2, 4])
+    assert reduced_2.density.shape == (2, 2)
+    assert np.allclose(reduced_2.density, np.eye(2) / 2.0)
+
+
+def test_result_from_diagonal_rejects_non_diagonal_questions():
+    from qcog.core.results import result_from_diagonal
+
+    state = amplitudes(1, 1)
+    non_diagonal = question(np.pi / 8, 0.0, "q", ("yes", "no"))
+    with pytest.raises(ValueError, match="not diagonal"):
+        result_from_diagonal(state.density, [non_diagonal])

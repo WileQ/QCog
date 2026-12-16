@@ -6,7 +6,7 @@ Thanks for considering it. This project is deliberately built so that contributi
 
 ```bash
 python -m pip install -e ".[app,dev]"
-python -m pytest -q            # 137 tests, about one minute
+python -m pytest -q            # 162 tests, about one minute
 qcog evidence                  # what the library checks about itself
 ```
 
@@ -82,6 +82,34 @@ broken or has lost its accessible description.
 * Docstrings explain *why*: what the object means scientifically, and which convention is being used.
 * Keep dependencies out: the core library needs nothing beyond the declared requirements.
 * Tests should be deterministic: always pass a `seed` when using a sampled backend.
+
+## Releasing
+
+The package is published to PyPI by [`.github/workflows/release.yml`](.github/workflows/release.yml), which uses
+PyPI's *trusted publishing* - no token is stored in the repository. Add the publisher once on PyPI (owner
+`WileQ`, repository `QCog`, workflow `release.yml`, environment `pypi`), then bump the version in
+`pyproject.toml` (the installed `qcog.__version__` reads that package metadata) and `CITATION.cff`,
+commit, and tag it:
+
+```bash
+git tag v0.1.1 && git push origin v0.1.1
+```
+
+To publish by hand instead:
+
+```bash
+python -m pip install --upgrade build twine
+python -m build                 # dist/qcog-<version>.tar.gz and a wheel
+python -m twine check dist/*    # renders the README exactly as PyPI will
+python -m twine upload dist/*   # username __token__, password from pypi.org
+```
+
+A version is immutable once it is uploaded: never reuse one, and note that pushing a `v*` tag after a manual
+upload makes the workflow fail on the duplicate. Check the result in a clean environment rather than assuming:
+
+```bash
+python -m venv /tmp/check && /tmp/check/bin/pip install qcog && /tmp/check/bin/qcog list
+```
 
 ## Reporting a problem
 

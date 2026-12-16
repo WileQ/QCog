@@ -5,9 +5,9 @@ Two things make this backend more than a re-implementation:
 * the circuit is built from the *same* projectors the analytic backend uses, so
   agreement between the two is a genuine cross-check of both the basis-change
   compilation and the collapse semantics of mid-circuit measurement;
-* it is the backend a hardware path uses, because it only needs standard gates,
-  and ``mid_circuit_measurement=False`` produces a circuit
-  that even hardware without mid-circuit measurement can execute.
+* it is the backend a hardware path uses: ``mid_circuit_measurement=True`` needs
+  one circuit, while ``mid_circuit_measurement=False`` evaluates the deterministic
+  branch (prefix) circuits that need no mid-circuit measurement or reset.
 """
 
 from __future__ import annotations
@@ -110,6 +110,66 @@ def aer_simulator(**options):
     ) from last
 
 
+def _proportional_counts(probabilities: dict[tuple[str, ...], float], shots: int) -> dict[tuple[str, ...], int]:
+    """Integer pseudo-counts summing to ``shots`` that preserve estimated probabilities."""
+    total = sum(max(float(value), 0.0) for value in probabilities.values())
+    if total <= 0:
+        return {key: 0 for key in probabilities}
+    scaled = {key: max(float(value), 0.0) / total * shots for key, value in probabilities.items()}
+    counts = {key: int(np.floor(value)) for key, value in scaled.items()}
+    remainder = int(shots - sum(counts.values()))
+    for key in sorted(scaled, key=lambda item: scaled[item] - counts[item], reverse=True)[:remainder]:
+        counts[key] += 1
+    return counts
+
+
+def _assemble_prefix_result(
+    questions: Sequence[Measurement],
+    conditionals: dict[tuple[str, ...], dict[str, float]],
+    *,
+    backend: str,
+    shots: int,
+    seed: int | None,
+    duration: float,
+    metadata: dict,
+) -> SequentialResult:
+    """Combine conditional distributions of prefix circuits into one joint result."""
+    joint: dict[tuple[str, ...], float] = {(): 1.0}
+    steps: list[StepRecord] = []
+    for prefix in sorted(conditionals, key=len):
+        question = questions[len(prefix)]
+        conditional = {outcome: float(conditionals[prefix].get(outcome, 0.0)) for outcome in question.outcomes}
+        steps.append(
+            StepRecord(
+                step=len(prefix),
+                measurement=question.name,
+                outcomes=tuple(question.outcomes),
+                prefix=prefix,
+                conditional=conditional,
+            )
+        )
+        parent = float(joint.get(prefix, 0.0))
+        for outcome, probability in conditional.items():
+            joint[prefix + (outcome,)] = parent * max(probability, 0.0)
+    joint_final = {key: value for key, value in joint.items() if len(key) == len(questions)}
+    total = sum(joint_final.values())
+    if total > 0:
+        joint_final = {key: value / total for key, value in joint_final.items()}
+    return SequentialResult(
+        order=tuple(question.name for question in questions),
+        outcomes={question.name: tuple(question.outcomes) for question in questions},
+        joint=joint_final,
+        steps=steps,
+        states={},
+        backend=backend,
+        shots=shots,
+        seed=seed,
+        counts=_proportional_counts(joint_final, shots),
+        duration_seconds=duration,
+        metadata={**metadata, "prefix_circuits": True},
+    )
+
+
 class AerBackend:
     """Sample a compiled interview on Qiskit's Aer simulator."""
 
@@ -145,57 +205,102 @@ class AerBackend:
     ) -> SequentialResult:
         """Run the interview and return shot-based joint statistics.
 
-        ``noise`` (a :class:`~qcog.core.instruments.NoiseModel`) is accepted for
-        interface compatibility; because hardware noise is applied by Aer rather
-        than by Kraus operators, use ``aer_noise`` (see :func:`aer_noise_model`)
-        when you want device-like errors inside the simulation.
+        With ``mid_circuit_measurement=False`` the job is evaluated through one
+        deterministic prefix circuit per reachable answer prefix. That uses no
+        mid-circuit measurement or reset and reproduces the sequential collapse model.
         """
         if shots <= 0:
             raise ValueError("shots must be a positive integer")
         confidence = as_state(state)
         questions = list(measurements)
+        if not questions:
+            raise ValueError("at least one question is required")
         names = [question.name for question in questions]
         if len(set(names)) != len(names):
             raise ValueError(f"question names must be unique within one interview, got {names}")
         from qiskit import transpile
 
-        circuit = self.build_circuit(confidence, questions, mid_circuit_measurement=mid_circuit_measurement)
         choose = method or self.method
         simulator = aer_simulator(noise_model=aer_noise, method=choose, seed_simulator=seed)
-        # Aer executes gates, not Qiskit-level abstractions such as
-        # ``StatePreparation`` or ``UnitaryGate``: transpile against the Aer
-        # target so that only native instructions reach the simulator.
-        compiled = transpile(
-            circuit, simulator, optimization_level=self.options.get("optimization_level", 1),
-            seed_transpiler=seed,
-        )
         started = time.perf_counter()
-        counts = simulator.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
+        if mid_circuit_measurement:
+            circuit = self.build_circuit(confidence, questions, mid_circuit_measurement=True)
+            compiled = transpile(
+                circuit, simulator, optimization_level=self.options.get("optimization_level", 1),
+                seed_transpiler=seed,
+            )
+            counts = simulator.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
+            duration = time.perf_counter() - started
+            joint_counts = decode_counts(
+                counts, questions, num_qubits_for_dim(confidence.dim), circuit.metadata.get("qcog_layout")
+            )
+            joint = {key: value / shots for key, value in joint_counts.items()}
+            return SequentialResult(
+                order=tuple(names),
+                outcomes={question.name: tuple(question.outcomes) for question in questions},
+                joint=joint,
+                steps=_conditional_steps(questions, joint),
+                states={},
+                backend=self.label,
+                shots=shots,
+                seed=seed,
+                counts=joint_counts,
+                duration_seconds=duration,
+                noise=metadata.pop("noise_description", None),
+                metadata={
+                    **metadata,
+                    "circuit": circuit_statistics(circuit),
+                    "compiled_circuit": circuit_statistics(compiled),
+                    "circuit_object": compiled,
+                    "method": choose,
+                    "mid_circuit_measurement": True,
+                    "aer": True,
+                    "measurements": {question.name: question for question in questions},
+                },
+            )
+
+        from ..circuits.builder import build_prefix_circuits
+
+        circuits = build_prefix_circuits(confidence, questions, measure=True)
+        conditionals: dict[tuple[str, ...], dict[str, float]] = {}
+        source_statistics: list[dict] = []
+        for index, (prefix, circuit) in enumerate(circuits.items()):
+            prefix_seed = None if seed is None else int(seed) + index * 1000003
+            compiled = transpile(
+                circuit, simulator, optimization_level=self.options.get("optimization_level", 1),
+                seed_transpiler=prefix_seed,
+            )
+            raw_counts = simulator.run(
+                compiled, shots=shots, seed_simulator=prefix_seed
+            ).result().get_counts()
+            question = questions[len(prefix)]
+            decoded = decode_counts(
+                raw_counts, [question], num_qubits_for_dim(confidence.dim),
+                circuit.metadata.get("qcog_layout"),
+            )
+            conditionals[prefix] = {
+                outcome: sum(
+                    count for key, count in decoded.items() if key == (outcome,)
+                ) / shots
+                for outcome in question.outcomes
+            }
+            if len(source_statistics) < 8:
+                source_statistics.append(circuit_statistics(compiled))
         duration = time.perf_counter() - started
-        joint_counts = decode_counts(
-            counts, questions, num_qubits_for_dim(confidence.dim), circuit.metadata.get("qcog_layout")
-        )
-        joint = {key: value / shots for key, value in joint_counts.items()}
-        return SequentialResult(
-            order=tuple(names),
-            outcomes={question.name: tuple(question.outcomes) for question in questions},
-            joint=joint,
-            steps=_conditional_steps(questions, joint),
-            states={},
+        return _assemble_prefix_result(
+            questions,
+            conditionals,
             backend=self.label,
             shots=shots,
             seed=seed,
-            counts=joint_counts,
-            duration_seconds=duration,
-            noise=metadata.pop("noise_description", None),
+            duration=duration,
             metadata={
                 **metadata,
-                "circuit": circuit_statistics(circuit),
-                "compiled_circuit": circuit_statistics(compiled),
-                "circuit_object": compiled,
                 "method": choose,
-                "mid_circuit_measurement": mid_circuit_measurement,
+                "mid_circuit_measurement": False,
                 "aer": True,
+                "num_prefix_circuits": len(circuits),
+                "sources": source_statistics,
                 "measurements": {question.name: question for question in questions},
             },
         )

@@ -244,14 +244,19 @@ def test_every_chart_draws_the_data_it_claims_to():
 
 
 def test_catalogue_figures_include_the_comparison_and_a_circuit_for_every_model():
+    import matplotlib.pyplot as plt
     from qcog.registry import MODELS
 
-    for slug, model_class in MODELS.items():
-        model = model_class()
-        result = model.run(sweeps=False)
-        names = list(model.figures(result))
-        assert any(name == "model versus classical baseline" for name in names), slug
-        assert any(name.startswith("circuit: ") for name in names), slug
+    try:
+        for slug, model_class in MODELS.items():
+            model = model_class()
+            result = model.run(sweeps=False)
+            names = list(model.figures(result))
+            assert any(name == "model versus classical baseline" for name in names), slug
+            assert any(name.startswith("circuit: ") for name in names), slug
+            plt.close("all")
+    finally:
+        plt.close("all")
 
 
 def test_colours_are_distinct_where_it_matters():
@@ -362,3 +367,28 @@ def test_population_trajectory_uses_the_opinion_scale():
     outcome = model.run(1)
     assert np.allclose(outcome["history"][0], [-1.0, 1.0], atol=1e-9)
     assert np.allclose(outcome["final"], [0.0, 0.0], atol=1e-9)
+
+
+def test_measurement_circuit_honours_the_requested_classical_bits():
+    from qcog.circuits.builder import build_measurement_circuit
+    from qcog.core import question
+
+    circuit = build_measurement_circuit(question(0.7, 0.0, "Q"), clbits=[3])
+    assert circuit.num_clbits == 4
+    measurement = circuit.data[-1]
+    assert [circuit.find_bit(bit).index for bit in measurement.clbits] == [3]
+
+
+def test_sequence_circuit_without_mid_circuit_measurement_only_measures_the_last_question():
+    from qcog.circuits.builder import build_sequence_circuit
+    from qcog.core import basis_state, question
+
+    state = basis_state(0, 2)
+    first = question(0.955, 0.0, "A")
+    second = question(np.pi / 2, 0.0, "B")
+    circuit = build_sequence_circuit(state, [first, second], mid_circuit_measurement=False)
+    assert circuit.num_clbits == 1
+    assert circuit.metadata["qcog_layout"] == [[0]]
+    assert circuit.metadata["qcog_measured_questions"] == ["B"]
+    gate_operations = [instruction.operation for instruction in circuit.data if instruction.operation.name == "unitary"]
+    assert len(gate_operations) == 1

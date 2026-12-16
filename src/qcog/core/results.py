@@ -237,20 +237,19 @@ class OutcomeTable:
 
 
 def result_from_diagonal(density: np.ndarray, measurements, *, backend: str = "exact", label: str = "") -> SequentialResult:
-    """Joint distribution of a set of *commuting* questions, read off the diagonal.
+    """Joint distribution of commuting projective questions, read off the diagonal.
 
-    When every question is diagonal in the same basis - a group of yes/no votes, for
-    instance - the joint distribution is exactly the computational-basis population of
-    each outcome tuple, so there is no need to enumerate one path per answer sequence.
-    The result is identical to what the sequential engine would produce, at a cost that
-    is linear in the number of basis states rather than exponential in the number of
-    questions; the reduction is exact, not an approximation.
+    When every question is a deterministic projective question diagonal in the same
+    computational basis - a group of yes/no votes, for instance - the joint distribution
+    is exactly the computational-basis population of each outcome tuple. The result is
+    identical to what the sequential engine would produce, at a cost linear in the
+    number of basis states rather than exponential in the number of questions.
 
     Raises
     ------
     ValueError
-        If the questions do not commute with each other diagonally, in which case the
-        caller must use the sequential engine.
+        If any question is not diagonal or does not assign one deterministic outcome
+        to every computational basis state. In that case use the sequential engine.
     """
     import numpy as np
 
@@ -260,25 +259,31 @@ def result_from_diagonal(density: np.ndarray, measurements, *, backend: str = "e
     outcomes = {question.name: tuple(question.outcomes) for question in questions}
     populations = np.real(np.diag(np.asarray(density)))
     total_states = populations.size
+    for question in questions:
+        effects = question.effects if isinstance(question, POVM) else question.projectors
+        for effect in effects:
+            diagonal = np.diag(np.diag(effect))
+            if not np.allclose(effect, diagonal, atol=1e-9):
+                raise ValueError(
+                    f"question {question.name!r} is not diagonal in the computational basis"
+                )
     # map each basis index to the outcome tuple it realises
     mapping: dict[int, tuple[str, ...]] = {}
     for index in range(total_states):
         entry = []
         for question in questions:
             effects = question.effects if isinstance(question, POVM) else question.projectors
-            found = None
-            for position, effect in enumerate(effects):
-                if abs(effect[index, index]) > 0.5:
-                    found = question.outcomes[position]
-                    break
-            if found is None:
-                entry = []
-                break
-            entry.append(found)
-        if entry:
-            mapping[index] = tuple(entry)
-    if not mapping:
-        raise ValueError("the questions are not all diagonal in the computational basis")
+            diagonal = np.array([float(np.real(effect[index, index])) for effect in effects])
+            position = int(np.argmax(diagonal))
+            if not np.isclose(diagonal[position], 1.0, atol=1e-9) or np.any(
+                ~np.isclose(np.delete(diagonal, position), 0.0, atol=1e-9)
+            ):
+                raise ValueError(
+                    f"question {question.name!r} does not assign one deterministic outcome to "
+                    f"computational basis state {index}"
+                )
+            entry.append(question.outcomes[position])
+        mapping[index] = tuple(entry)
     joint: dict[tuple[str, ...], float] = {}
     for index, key in mapping.items():
         joint[key] = joint.get(key, 0.0) + float(populations[index])

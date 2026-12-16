@@ -700,29 +700,30 @@ class SemanticAmbiguity(Model):
     """A word's sense is fixed by its context, and only before the question.
 
     A three-dimensional sense space, a context that rotates it, and a sense
-    question.  The same word in two contexts is understood differently, and - the
-    part a classical prior-updating account cannot produce - a sense that has
-    already been resolved is immune to a later context.
+    question. The same word in two contexts is understood differently. Once the
+    sense question has been answered, repeating that same question reproduces the
+    answer exactly: the first measurement leaves a definite sense, unlike a
+    distribution-only account with no measurement back-action.
     """
 
     slug = "semantic-ambiguity"
     title = "Semantic ambiguity: context fixes a word's sense"
     module = "B"
     one_liner = (
-        "Sentence context rotates the meaning of an ambiguous word; once the sense has been resolved, the "
-        "context can no longer change it."
+        "Sentence context rotates the meaning of an ambiguous word before the sense question; asking the "
+        "sense first fixes the answer, and repeating the question reproduces it exactly."
     )
     cognitive_question = (
         "How does the surrounding sentence select one sense of an ambiguous word, and why does asking about "
-        "the sense first lock the interpretation in?"
+        "the sense first make the subsequent answer stable?"
     )
     quantum_mechanism = (
         "Senses as basis states of a three-level system, context as a unitary transformation acting before "
         "the sense question is asked; the order matters because the sense question is a measurement."
     )
     classical_baseline = (
-        "Context as prior re-weighting: the sense distribution is updated by the context, and the same "
-        "posterior is available before or after any other judgement."
+        "Context as prior re-weighting: the sense distribution is updated by the context, with no "
+        "measurement back-action when the same sense question is asked again."
     )
     references = (
         "Kintsch (2001), Predication, Cognitive Science 25, 173-202.",
@@ -805,13 +806,13 @@ class SemanticAmbiguity(Model):
             f"context to {negative[dominant]:.3f}.",
             f"Once the sense has been resolved, the same question asked again reproduces it with probability "
             f"{pinned.conditional('sense_again', {'sense': dominant})[dominant]:.3f} (penalty {pinned_shift:.3f}): "
-            "the interpretation is fixed and a later context cannot move it.",
-            "A prior-updating account predicts that the context can be applied at any time with the same effect, "
-            "so this ordering asymmetry is the model's testable content.",
+            "the interpretation is fixed and repeating the sense question leaves it unchanged.",
+            "A purely prior-updating account has no measurement back-action; the repeated-question stability "
+            "comes from the first sense measurement collapsing the state.",
         ]
         summary = (
-            f"Context shifts the dominant sense by {signed(shift)}, and a resolved sense is immune to later "
-            "context."
+            f"Context shifts the dominant sense by {signed(shift)}, and repeating the resolved sense question "
+            "reproduces it exactly."
         )
         analysis = {
             "classical": classical.to_dict(),
@@ -904,8 +905,10 @@ class SequentialCategorization(Model):
                     for question in questions]
         marginals = [float(sequence.marginal(question.name)["yes"]) for question in questions]
         agreement = float(
-            sequence.marginal(first_name)["yes"] * anchored[1]
-            + sequence.marginal(first_name)["no"] * sequence.conditional(questions[1].name, {first_name: "no"})["yes"]
+            sequence.marginal(first_name)["yes"]
+            * sequence.conditional(questions[1].name, {first_name: "yes"})["yes"]
+            + sequence.marginal(first_name)["no"]
+            * sequence.conditional(questions[1].name, {first_name: "no"})["no"]
         ) if len(questions) > 1 else float("nan")
         classical = ClassicalBaseline(
             name="independent judgements",

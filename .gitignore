@@ -6,6 +6,7 @@ dist/
 .eggs/
 .venv/
 venv/
+test_venv/
 env/
 old_fold/
 .pytest_cache/

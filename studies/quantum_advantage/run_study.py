@@ -42,7 +42,7 @@ import numpy as np  # noqa: E402
 import qcog  # noqa: E402
 from qcog.analysis import interference_decomposition, order_effect, qq_equality  # noqa: E402
 from qcog.core.classical import ClassicalConjunction, condorcet_jury_probability  # noqa: E402
-from qcog.core.fitting import compare_fits, fit  # noqa: E402
+from qcog.core.fitting import fit  # noqa: E402
 from qcog.core.metrics import aic, bic, chi_square_test, log_likelihood  # noqa: E402
 from qcog.experiments import TwoQuestionExperiment  # noqa: E402
 from qcog.viz import classical_comparison_figure, savefig  # noqa: E402
@@ -73,91 +73,124 @@ def _frequencies(counts: dict) -> dict:
     return {key: value / total for key, value in counts.items()}
 
 
+def _question_order_joint_predictions(model, parameters: dict) -> dict[str, float]:
+    """Convert the model's summary predictions into the two full joint distributions."""
+    p = model.predict(parameters)
+    p_a = float(p["AB: p(A=yes)"])
+    b_yes_given_a_yes = float(p["AB: p(B=yes|A=yes)"])
+    b_yes_given_a_no = float(p["AB: p(B=yes|A=no)"])
+    p_b = float(p["BA: p(B=yes)"])
+    a_yes_given_b_yes = float(p["BA: p(A=yes|B=yes)"])
+    a_yes_given_b_no = float(p["BA: p(A=yes|B=no)"])
+    return {
+        "AB: yes, yes": p_a * b_yes_given_a_yes,
+        "AB: yes, no": p_a * (1.0 - b_yes_given_a_yes),
+        "AB: no, yes": (1.0 - p_a) * b_yes_given_a_no,
+        "AB: no, no": (1.0 - p_a) * (1.0 - b_yes_given_a_no),
+        "BA: yes, yes": p_b * a_yes_given_b_yes,
+        "BA: yes, no": p_b * (1.0 - a_yes_given_b_yes),
+        "BA: no, yes": (1.0 - p_b) * a_yes_given_b_no,
+        "BA: no, no": (1.0 - p_b) * (1.0 - a_yes_given_b_no),
+    }
+
+
 # --------------------------------------------------------------------------- case 1
 def case_question_order(rng) -> dict:
     """The two-question survey: fit on one order, predict the other."""
     model = qcog.get_model("question-order")
     truth = {"state_angle": 1.0, "angle_a": 0.85, "angle_b": 1.50}
-    probabilities = model.predict(truth)
-    keys = list(probabilities)
-    counts = _sample(counts=None, keys=keys, probabilities=[probabilities[key] for key in keys],
-                     draws=4000, rng=rng)
-    observed = _frequencies(counts)
-    fits_in_order = [key for key in keys if key.startswith("AB:") or key.startswith("QQ: agreement AB")]
-    held_out = [key for key in keys if key.startswith("BA:")]
+    truth_joint = _question_order_joint_predictions(model, truth)
+    ab_keys = [f"AB: {first}, {second}" for first in ("yes", "no") for second in ("yes", "no")]
+    ba_keys = [f"BA: {first}, {second}" for first in ("yes", "no") for second in ("yes", "no")]
+    draws_per_order = 2000
+    counts_ab = _sample(None, ab_keys, [truth_joint[key] for key in ab_keys], draws_per_order, rng)
+    counts_ba = _sample(None, ba_keys, [truth_joint[key] for key in ba_keys], draws_per_order, rng)
+    observed_ab = _frequencies(counts_ab)
+    observed_ba = _frequencies(counts_ba)
+    observed = {**observed_ab, **observed_ba}
+    generation_error = max(abs(observed[key] - truth_joint[key]) for key in observed)
 
-    # the quantum model, fitted to the A-then-B half of the data only
-    quantum = fit(lambda parameters: model.predict(parameters), {k: observed[k] for k in fits_in_order},
-                  model.params, counts={k: counts[k] for k in fits_in_order})
-    # a classical single-sample-space model: two marginals, one joint, one order
+    # The quantum model is fitted only to the four A-then-B joint frequencies.
+    def quantum_predict(parameters):
+        joint = _question_order_joint_predictions(model, parameters)
+        return {key: joint[key] for key in ab_keys}
+
+    quantum = fit(
+        quantum_predict,
+        {key: observed[key] for key in ab_keys},
+        model.params,
+        counts=counts_ab,
+    )
+
+    # A classical single joint distribution is parameterised by three free values:
+    # p(A), p(B=yes|A=yes) and p(B=yes|A=no). It is therefore a fair binary-joint
+    # competitor, not an independence straw man.
     def classical(parameters):
-        p_a, p_b = parameters["p_a"], parameters["p_b"]
+        p_a = float(parameters["p_a"])
+        b_yes = float(parameters["b_yes_given_a_yes"])
+        b_no = float(parameters["b_yes_given_a_no"])
         return {
-            "AB: p(A=yes)": p_a, "AB: p(B=yes)": p_b,
-            "AB: p(B=yes|A=yes)": p_b, "AB: p(B=yes|A=no)": p_b,
-            "BA: p(B=yes)": p_b, "BA: p(A=yes)": p_a,
-            "BA: p(A=yes|B=yes)": p_a, "BA: p(A=yes|B=no)": p_a,
-            "QQ: agreement AB": p_a * p_b + (1 - p_a) * (1 - p_b),
+            "AB: yes, yes": p_a * b_yes,
+            "AB: yes, no": p_a * (1.0 - b_yes),
+            "AB: no, yes": (1.0 - p_a) * b_no,
+            "AB: no, no": (1.0 - p_a) * (1.0 - b_no),
+            "BA: yes, yes": p_a * b_yes,
+            "BA: yes, no": (1.0 - p_a) * b_no,
+            "BA: no, yes": p_a * (1.0 - b_yes),
+            "BA: no, no": (1.0 - p_a) * (1.0 - b_no),
         }
 
     from qcog.core.params import ParamSpec
 
-    classical_specs = (ParamSpec("p_a", "float", 0.5, low=0.01, high=0.99, fittable=True),
-                       ParamSpec("p_b", "float", 0.5, low=0.01, high=0.99, fittable=True))
-    classical_fit = fit(classical, {k: observed[k] for k in fits_in_order},
-                        classical_specs, counts={k: counts[k] for k in fits_in_order})
+    classical_specs = (
+        ParamSpec("p_a", "float", 0.5, low=0.01, high=0.99, fittable=True),
+        ParamSpec("b_yes_given_a_yes", "float", 0.5, low=0.01, high=0.99, fittable=True),
+        ParamSpec("b_yes_given_a_no", "float", 0.5, low=0.01, high=0.99, fittable=True),
+    )
+    classical_fit = fit(
+        classical,
+        {key: observed[key] for key in ab_keys},
+        classical_specs,
+        counts=counts_ab,
+    )
 
-    # held-out prediction: evaluate each fitted model on the order it never saw
-    quantum_predicted = model.predict(quantum.parameters)
+    # Held-out prediction: evaluate each fitted model on the order it never saw.
+    quantum_predicted = _question_order_joint_predictions(model, quantum.parameters)
     classical_predicted = classical(classical_fit.parameters)
-    # a held-out quantity can be *undefined* for a fitted parameter value (a conditional whose
-    # conditioning event has probability zero); those keys are excluded and counted
     defined = [
-        key for key in held_out
+        key for key in ba_keys
         if np.isfinite(quantum_predicted[key]) and np.isfinite(classical_predicted[key])
     ]
-    rmse_quantum = math.sqrt(np.mean([(quantum_predicted[k] - observed[k]) ** 2 for k in defined]))
-    rmse_classical = math.sqrt(np.mean([(classical_predicted[k] - observed[k]) ** 2 for k in defined]))
+    rmse_quantum = math.sqrt(np.mean([(quantum_predicted[key] - observed[key]) ** 2 for key in defined]))
+    rmse_classical = math.sqrt(np.mean([(classical_predicted[key] - observed[key]) ** 2 for key in defined]))
 
-    # the law of total probability, on the observed data
-    direct = observed["AB: p(A=yes)"]
-    indirect = (observed["BA: p(B=yes)"] * observed["BA: p(A=yes|B=yes)"]
-                + (1 - observed["BA: p(B=yes)"]) * observed["BA: p(A=yes|B=no)"])
+    # The law of total probability on the sampled BA joint distribution.
+    direct = observed["AB: yes, yes"] + observed["AB: yes, no"]
+    p_b_ba = observed["BA: yes, yes"] + observed["BA: yes, no"]
+    p_a_given_b_yes = observed["BA: yes, yes"] / p_b_ba if p_b_ba > 0 else 0.5
+    p_a_given_b_no = observed["BA: no, yes"] / (1.0 - p_b_ba) if p_b_ba < 1 else 0.5
+    indirect = p_b_ba * p_a_given_b_yes + (1.0 - p_b_ba) * p_a_given_b_no
     within = 0.05
-    quantum_close = sum(1 for k in defined if abs(quantum_predicted[k] - observed[k]) <= within)
-    classical_close = sum(1 for k in defined if abs(classical_predicted[k] - observed[k]) <= within)
-    # the parameter-free test, on the simulated data
-    # "the same way" means both first answers or both second answers, so the agreement is
-    # p(A=yes and B=yes) + p(A=no and B=no), which the conditionals give directly
-    observed_agreement_ab = (
-        observed["AB: p(A=yes)"] * observed["AB: p(B=yes|A=yes)"]
-        + (1 - observed["AB: p(A=yes)"]) * (1 - observed["AB: p(B=yes|A=no)"])
-    )
-    observed_agreement_ba = (
-        observed["BA: p(B=yes)"] * observed["BA: p(A=yes|B=yes)"]
-        + (1 - observed["BA: p(B=yes)"]) * (1 - observed["BA: p(A=yes|B=no)"])
-    )
+    quantum_close = sum(1 for key in defined if abs(quantum_predicted[key] - observed[key]) <= within)
+    classical_close = sum(1 for key in defined if abs(classical_predicted[key] - observed[key]) <= within)
+
+    observed_agreement_ab = observed["AB: yes, yes"] + observed["AB: no, no"]
+    observed_agreement_ba = observed["BA: yes, yes"] + observed["BA: no, no"]
     exact = qcog.get_model("question-order").run(
         state_angle=truth["state_angle"], angle_a=truth["angle_a"], angle_b=truth["angle_b"], sweeps=False
     )
     exact_violation = exact.analysis["ltp"][0].violation
-    comparison = compare_fits(
-        fit(lambda parameters: model.predict(parameters), observed, model.params, counts=counts),
-        fit(classical, observed, classical_specs, counts=counts),
-    )
     return {
         "title": "Question order: the classical model cannot hold both orders",
         "phenomenon": "Two survey questions - satisfaction with the economy and voting intention - "
                       "asked in both orders.",
         "sense": "S1 imposed impossibility (and S3: it predicts the held-out order too)",
-        "data": "4000 simulated respondents, half in each order (seed fixed)",
+        "data": f"{2 * draws_per_order} simulated respondents ({draws_per_order} in each order, seed fixed)",
         "models": "quantum: the question-order model (state angle, two question angles); "
-                  "classical: one joint distribution (two marginals), the only classical option",
+                  "classical: a full three-parameter single joint distribution",
         "metrics": [
             {"metric": "prediction error on the order it was not fitted to", "quantum": rmse_quantum,
              "classical": rmse_classical, "favours": "quantum", "direction": "lower"},
-            # the phenomenon *is* the violation: the quantum model produces it, and a classical
-            # single-sample-space model is forced to zero, so more is the point of the row
             {"metric": "law-of-total-probability violation", "quantum": abs(direct - indirect),
              "classical": 0.0, "favours": "quantum", "direction": "higher"},
             {"metric": f"reversed-order quantities predicted within {within}", "quantum": float(quantum_close),
@@ -168,22 +201,19 @@ def case_question_order(rng) -> dict:
             f"{observed_agreement_ab:.3f} in one order and {observed_agreement_ba:.3f} in the other "
             f"(difference {observed_agreement_ab - observed_agreement_ba:+.3f}) - which is a parameter-free "
             "prediction of the quantum account.",
-            f"A classical model answers both questions from one joint distribution, which forces the marginal of "
-            f"the first question to be identical in both orders. The data differ by "
-            f"{abs(direct - indirect):.3f} (computed exactly from the generating model: {exact_violation:.3f}, so "
-            "the sampled estimate is within sampling error), and that family is excluded - not out-fitted, "
-            "excluded.",
-            f"The quantum model, fitted on one order only, predicts the other order to "
-            f"{rmse_quantum:.4f}; the classical model's error there is {rmse_classical:.4f}.",
-            f"Held-out error over {len(defined)} of {len(held_out)} reversed-order quantities; "
-            f"{len(held_out) - len(defined)} of them "
-            + ("is" if len(held_out) - len(defined) == 1 else "are")
-            + " undefined at the fitted parameters, which the study excludes and reports rather than hiding.",
-            f"Fitting the quantum model needed {quantum.n_parameters} parameters and encountered "
-            f"{quantum.undefined_values} parameter values at which a conditional probability is undefined "
-            "(the fitter penalises those and stays in the identifiable region).",
-            comparison["verdict"],
+            f"The sampled A-then-B marginal of A and the BA reconstruction differ by {abs(direct - indirect):.3f} "
+            f"(the generating model gives {exact_violation:.3f}). A classical single joint distribution forces "
+            "this difference to zero, so that family is excluded rather than merely out-fitted.",
+            f"The quantum model, fitted on A-then-B alone, predicts the four held-out BA joint frequencies to "
+            f"RMSE {rmse_quantum:.4f}; the classical single-joint model's error is {rmse_classical:.4f}.",
+            f"Held-out error covers {len(defined)} of {len(ba_keys)} BA joint probabilities. The largest "
+            f"absolute sampling deviation from the generating probabilities is {generation_error:.4f}.",
+            f"Fitting the quantum model needed {quantum.n_parameters} free parameters and encountered "
+            f"{quantum.undefined_values} undefined prediction values during the search.",
+            "The classical competitor has three free parameters and fits the same A-then-B joint table; it is "
+            "not an independence model chosen to fail.",
         ],
+        "generation_check": float(generation_error),
         "not_shown": "A classical model *with different joints for the two orders* is not excluded by these "
                      "numbers; it is a different model, needs more parameters, and has no reason to satisfy the "
                      "QQ equality that this one does.",
@@ -194,28 +224,56 @@ def case_question_order(rng) -> dict:
 # --------------------------------------------------------------------------- case 2
 def case_conjunction_fallacy(rng) -> dict:
     """Linda: the conjunction rated more probable than its conjunct."""
+    from qcog.core import run_sequence
+
     model = qcog.get_model("conjunction-fallacy")
     truth = {"feminist_amplitude": 1.25, "teller_angle": 2.0}
-    probabilities = model.predict(truth)
-    keys = list(probabilities)
-    counts = _sample(None, keys, [probabilities[key] for key in keys], 1500, rng)
-    observed = _frequencies(counts)
+    context = model.build(**{**model.defaults(), **truth})
+    sequence_truth = run_sequence(context["state"], [context["feminist"], context["teller"]])
+    teller_only_truth = run_sequence(context["state"], [context["teller"]])
+    draws_per_wording = 1500
+    conjunction_keys = list(sequence_truth.joint)
+    teller_keys = list(teller_only_truth.joint)
+    conjunction_counts = _sample(
+        None,
+        conjunction_keys,
+        [sequence_truth.joint[key] for key in conjunction_keys],
+        draws_per_wording,
+        rng,
+    )
+    teller_counts = _sample(
+        None,
+        teller_keys,
+        [teller_only_truth.joint[key] for key in teller_keys],
+        draws_per_wording,
+        rng,
+    )
+    p_feminist = sum(
+        count for key, count in conjunction_counts.items() if key[0] == "yes"
+    ) / draws_per_wording
+    conjunction = conjunction_counts.get(("yes", "yes"), 0) / draws_per_wording
+    p_teller = sum(
+        count for key, count in teller_counts.items() if key[0] == "yes"
+    ) / draws_per_wording
+    observed = {
+        "p(feminist)": float(p_feminist),
+        "p(bank teller)": float(p_teller),
+        "p(feminist and bank teller)": float(conjunction),
+    }
     bound = ClassicalConjunction()
-    conjunction = observed["p(feminist and bank teller)"]
     marginal_floor = min(observed["p(feminist)"], observed["p(bank teller)"])
     excess = conjunction - marginal_floor
-
-    # the best a classical model can do: it is free in the two marginals, but the conjunction
-    # may never exceed their minimum, so its residual is the excess itself
     classical_residual = excess
-    quantum_fit = fit(lambda parameters: model.predict(parameters), observed, model.params, counts=counts)
-    independent = model.run(**{**model.defaults(), **truth}).analysis["independent_check"]["excess"]
+    quantum_fit = fit(lambda parameters: model.predict(parameters), observed, model.params)
+    independent = model.run(**{**model.defaults(), **truth}, sweeps=False).analysis["independent_check"]["excess"]
+    exact_probabilities = model.predict(truth)
+    generation_error = max(abs(observed[key] - exact_probabilities[key]) for key in observed)
     return {
         "title": "Conjunction fallacy: the classical bound is violated, not merely missed",
         "phenomenon": "The probability that Linda is 'a bank teller and a feminist' exceeds the probability that "
                       "she is 'a bank teller'.",
         "sense": "S1 imposed impossibility",
-        "data": "1500 simulated respondents (seed fixed)",
+        "data": f"3000 simulated respondents ({draws_per_wording} per wording, seed fixed)",
         "models": "quantum: one belief state with a relative phase; classical: any probability space, in which "
                   "p(A and B) can never exceed min(p(A), p(B))",
         "metrics": [
@@ -228,12 +286,16 @@ def case_conjunction_fallacy(rng) -> dict:
             f"Observed: p(feminist) = {observed['p(feminist)']:.3f}, p(bank teller) = "
             f"{observed['p(bank teller)']:.3f}, conjunction = {conjunction:.3f}. The classical bound is "
             f"{marginal_floor:.3f}, so the conjunction exceeds it by {excess:+.3f}.",
+            "The conjunction frequency and the single-conjunct frequency come from independent simulated "
+            "wording groups, each drawn from the model's actual response distribution.",
             "A classical model is free in the two marginals but cannot produce a conjunction above their "
             f"minimum, so its residual on these data is at least {classical_residual:.3f}.",
             f"The quantum model fits with {quantum_fit.n_parameters} parameters (RMSE {quantum_fit.rmse:.4f}); "
             "the same model with independent attributes satisfies the bound exactly, which shows the effect "
             "comes from incompatible questions rather than from uncertainty.",
+            f"The largest absolute sampling deviation from the generating probabilities is {generation_error:.4f}.",
         ],
+        "generation_check": float(generation_error),
         "not_shown": "The violation requires the two questions to be incompatible; with independent attributes "
                      "the classical bound holds exactly, and the model demonstrates that itself.",
         "figure_title": "Conjunction fallacy: excess over the bound the classical account cannot pass",

@@ -94,16 +94,11 @@ def entanglement_report(state, label: str | None = None) -> EntanglementReport:
 
 
 def _schmidt_coefficients(state: CognitiveState) -> list[float]:
-    """Schmidt coefficients of a pure two-qubit state (zeros for mixed states)."""
+    """Schmidt coefficients of a pure two-qubit state (empty for mixed states)."""
     if state.vector is None:
         return []
-    try:
-        from qiskit.quantum_info import schmidt_decomposition
+    from qiskit.quantum_info import Statevector, schmidt_decomposition
 
-        decomposition = schmidt_decomposition(state.vector.reshape(-1, 1), dim=[2, 2])
-        coefficients = sorted((abs(coefficient) for coefficient, _ in decomposition), reverse=True)
-        return [float(value) for value in coefficients]
-    except Exception:  # pragma: no cover - fallback for older Qiskit
-        matrix = state.vector.reshape(2, 2)
-        singular = np.linalg.svd(matrix, compute_uv=False)
-        return [float(value) for value in sorted(singular, reverse=True)]
+    decomposition = schmidt_decomposition(Statevector(state.vector), [1])
+    coefficients = sorted((abs(float(coefficient)) for coefficient, _, _ in decomposition), reverse=True)
+    return [float(value) for value in coefficients]

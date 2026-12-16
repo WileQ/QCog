@@ -151,3 +151,52 @@ def test_num_qubits_for_dim():
     assert num_qubits_for_dim(2) == 1
     assert num_qubits_for_dim(3) == 2
     assert num_qubits_for_dim(4) == 2
+
+
+def test_aer_without_mid_circuit_measurement_uses_prefix_circuits(aer, design):
+    from qcog.backends import AerBackend
+
+    state, measurements = design
+    exact = run_sequence(state, measurements)
+    sampled = AerBackend().run(
+        state, measurements, mid_circuit_measurement=False, shots=12000, seed=17
+    )
+    assert sampled.order == exact.order
+    assert sampled.metadata["mid_circuit_measurement"] is False
+    assert sampled.metadata["prefix_circuits"] is True
+    assert sampled.counts is not None and sum(sampled.counts.values()) == 12000
+    assert np.isclose(sum(sampled.joint.values()), 1.0)
+    worst = max(abs(exact.joint[key] - sampled.joint.get(key, 0.0)) for key in exact.joint)
+    assert worst < 5.0 * np.sqrt(0.25 / 12000)
+
+
+def test_ionq_prefix_path_without_mid_circuit_measurement(monkeypatch):
+    from types import SimpleNamespace
+
+    import qiskit
+    from qcog.backends import IonQBackend
+
+    class FakeJob:
+        def __init__(self, counts):
+            self._counts = counts
+
+        def result(self):
+            return SimpleNamespace(get_counts=lambda: self._counts)
+
+    class FakeDevice:
+        def run(self, circuit, shots=0):
+            # Every one-qubit prefix circuit reports the first outcome.
+            return FakeJob({"0": shots})
+
+    monkeypatch.setattr(qiskit, "transpile", lambda circuit, **kwargs: circuit)
+    backend = IonQBackend("fake")
+    device = FakeDevice()
+    monkeypatch.setattr(backend, "_provider_backend", lambda: device)
+    state = basis_state(0, 2)
+    questions = [question(0.955, 0.0, "A"), question(np.pi / 2, 0.0, "B")]
+    result = backend.run(state, questions, shots=1000, mid_circuit_measurement=False)
+    assert result.order == ("A", "B")
+    assert result.shots == 1000
+    assert result.metadata["mid_circuit_measurement"] is False
+    assert all(len(key) == 2 for key in result.joint)
+    assert np.isclose(sum(result.joint.values()), 1.0)

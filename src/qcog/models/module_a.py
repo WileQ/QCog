@@ -16,7 +16,7 @@ from ..core.classical import ClassicalBaseline, law_of_total_probability
 from ..core.instruments import NoiseSpec, depolarizing_channel, partial_dephasing_channel
 from ..core.measurement import computational, unsharp_question
 from ..core.params import ParamSpec
-from ..core.states import amplitudes, maximally_mixed
+from ..core.states import CognitiveState, amplitudes
 from ..experiments.two_question import TwoQuestionExperiment
 from .base import Model, largest_outcome
 from .common import (
@@ -95,7 +95,10 @@ class SuperpositionBeliefs(Model):
     )
 
     def build(self, **parameters) -> dict:
-        coherent = qubit(parameters["belief_angle"], label="coherent belief")
+        angle = float(parameters["belief_angle"])
+        coherent = qubit(angle, label="coherent belief")
+        p_zero = float(np.cos(angle / 2.0) ** 2)
+        ignorance_density = np.diag([p_zero, 1.0 - p_zero]).astype(complex)
         return {
             "coherent": coherent,
             "decohered": coherent.apply_channel(
@@ -104,7 +107,10 @@ class SuperpositionBeliefs(Model):
                 "decohered beli"
                 f"ef ({100 * float(parameters['decoherence']):.0f}% depolarised)"
             ),
-            "ignorance": maximally_mixed(2, label="classical ignorance (I/2)"),
+            "ignorance": CognitiveState.from_density(
+                ignorance_density,
+                label=f"classical ignorance ({p_zero:.2f} / {1.0 - p_zero:.2f})",
+            ),
             "first": computational("Q1", ("0", "1"), "the question whose answer distribution is 50/50"),
             "probe": measurement_for(parameters["probe_angle"], "Q2", ("yes", "no"),
                                      "a second question at an angle to the first"),
@@ -139,10 +145,10 @@ class SuperpositionBeliefs(Model):
         classical = ClassicalBaseline(
             name="classical ignorance model",
             description=(
-                "A classical model that knows only the 50/50 answer distribution must predict the same "
-                "distribution for every other question as well."
+                "A classical model that knows only the Q1 answer distribution must predict the same "
+                "Q1 marginal and uses its diagonal mixture for every other question."
             ),
-            prediction={"p(Q1=0)": 0.5, "p(Q2=yes)": 0.5},
+            prediction={"p(Q1=0)": marginal_1, "p(Q2=yes)": index["ignorance"]},
         )
         sweep_result = sweep(
             "decoherence",
@@ -551,7 +557,7 @@ def _visibility_metrics(context: dict, visibility: float) -> dict:
     channel = partial_dephasing_channel(context["path"].projectors, visibility)
     resolved = state.apply_channel(channel.kraus)
     result = Engine(backend="exact").run(resolved, [context["decision"]])
-    report = interference_decomposition(state, context["path"], context["decision"])
+    report = interference_decomposition(resolved, context["path"], context["decision"])
     target = largest_outcome(result.marginal("decision"))[0]
     return {
         "p(yes)": result.marginal("decision")["yes"],

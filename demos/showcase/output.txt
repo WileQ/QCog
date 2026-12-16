@@ -26,7 +26,7 @@ FINDINGS
   * Asking Q1 first and Q2 second does not separate them, because the first sharp question erases the coherence; incompatibility has to be probed by asking the *other* question, not the same one again.
 
 AGAINST THE CLASSICAL BASELINE: classical ignorance model
-    A classical model that knows only the 50/50 answer distribution must predict the same distribution for every other question as well.
+    A classical model that knows only the Q1 answer distribution must predict the same Q1 marginal and uses its diagonal mixture for every other question.
     quantity                                           quantum  classical
     distinguishability of the two states                 1.000      0.500
     -> The classical reference values are shown next to the model's; the difference between the two bars is the model's content, and where they agree the classical account is adequate.
@@ -45,9 +45,9 @@ WHAT THIS DOES NOT CLAIM
 Semantic ambiguity: context fixes a word's sense
 module B - Logic, concepts and memory   |   slug: semantic-ambiguity
 ============================================================================================
-QUESTION  : How does the surrounding sentence select one sense of an ambiguous word, and why does asking about the sense first lock the interpretation in?
+QUESTION  : How does the surrounding sentence select one sense of an ambiguous word, and why does asking about the sense first make the subsequent answer stable?
 MECHANISM : Senses as basis states of a three-level system, context as a unitary transformation acting before the sense question is asked; the order matters because the sense question is a measurement.
-CLASSICAL : Context as prior re-weighting: the sense distribution is updated by the context, and the same posterior is available before or after any other judgement.
+CLASSICAL : Context as prior re-weighting: the sense distribution is updated by the context, with no measurement back-action when the same sense question is asked again.
 
 PARAMETERS (every one adjustable from Python: model.run(name=value))
     sense_1_weight           = 0.7                    float  [0.05, 0.95]
@@ -55,12 +55,12 @@ PARAMETERS (every one adjustable from Python: model.run(name=value))
     context_scope            = narrow                 choice    one of ['narrow', 'broad']
     (executed exactly on the exact backend)
 
-SUMMARY: Context shifts the dominant sense by -0.653, and a resolved sense is immune to later context.
+SUMMARY: Context shifts the dominant sense by -0.653, and repeating the resolved sense question reproduces it exactly.
 
 FINDINGS
   * Without context the dominant sense 'sense 1' is chosen with probability 0.700; the sentence context moves it to 0.047 (-0.653), and the opposite context to 0.678.
-  * Once the sense has been resolved, the same question asked again reproduces it with probability 1.000 (penalty 0.000): the interpretation is fixed and a later context cannot move it.
-  * A prior-updating account predicts that the context can be applied at any time with the same effect, so this ordering asymmetry is the model's testable content.
+  * Once the sense has been resolved, the same question asked again reproduces it with probability 1.000 (penalty 0.000): the interpretation is fixed and repeating the sense question leaves it unchanged.
+  * A purely prior-updating account has no measurement back-action; the repeated-question stability comes from the first sense measurement collapsing the state.
 
 AGAINST THE CLASSICAL BASELINE: context as prior re-weighting
     A classical account updates the sense prior with the context; the posterior is available at any point, so asking about the sense first cannot make the context inert.
@@ -168,7 +168,7 @@ ADJUSTING IT: Superposition of beliefs versus classical uncertainty
 --------------------------------------------------------------------------------------------
 ADJUSTING IT: Semantic ambiguity: context fixes a word's sense
 --------------------------------------------------------------------------------------------
-    context_strength=0.0                                 -> Context shifts the dominant sense by +0.000, and a resolved sense is immune to later context.
+    context_strength=0.0                                 -> Context shifts the dominant sense by +0.000, and repeating the resolved sense question reproduces it exactly.
 
 --------------------------------------------------------------------------------------------
 ADJUSTING IT: Auctions, competitive bidding and the order of value and bid

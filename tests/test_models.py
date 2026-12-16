@@ -159,3 +159,50 @@ def test_models_run_on_a_shot_based_backend():
     for item in result.sequential_results().values():
         assert not item.is_exact
         assert item.counts is not None
+
+
+def test_collective_judgment_yes_outcome_means_correct_vote():
+    result = get_model("collective-judgment").run(sweeps=False, circuits=False)
+    votes = result.results["votes"]
+    accuracy = result.parameters["individual_accuracy"]
+    assert np.isclose(votes.marginal("judge 1")["yes"], accuracy, atol=1e-9)
+    assert np.isclose(votes.marginal("judge 1")["no"], 1.0 - accuracy, atol=1e-9)
+
+
+def test_sequential_categorization_agreement_and_comparison_baseline():
+    result = get_model("sequential-categorization").run(sweeps=False, circuits=False)
+    sequence = result.results["sequence"]
+    expected = (
+        sequence.marginal("label 1")["yes"]
+        * sequence.conditional("label 2", {"label 1": "yes"})["yes"]
+        + sequence.marginal("label 1")["no"]
+        * sequence.conditional("label 2", {"label 1": "no"})["no"]
+    )
+    assert np.isclose(result.analysis["agreement"], expected)
+    row = next(row for row in result.classical_comparison if row["metric"].startswith("agreement"))
+    assert np.isclose(row["baseline"], result.analysis["classical"]["prediction"]["agreement between consecutive labels"])
+    assert abs(row["model"] - row["baseline"]) > 0.1
+
+
+def test_interference_visibility_sweep_recomputes_the_remaining_interference():
+    result = get_model("interference-paradox").run(sweeps=True, circuits=False)
+    values = list(result.analysis["sweeps"]["visibility"].table["interference"])
+    assert values[0] > 0.4
+    assert values[-1] < 1e-9
+    assert all(right <= left + 1e-9 for left, right in zip(values, values[1:]))
+
+
+def test_superposition_model_keeps_the_same_marginal_for_non_default_angles():
+    result = get_model("superposition-beliefs").run(belief_angle=0.0, sweeps=False, circuits=False)
+    coherent = result.results["question_1"]["coherent"].marginal("Q1")
+    ignorance = result.results["question_1"]["ignorance"].marginal("Q1")
+    assert np.allclose(list(coherent.values()), list(ignorance.values()))
+    assert np.isclose(result.analysis["classical"]["prediction"]["p(Q1=0)"], coherent["0"])
+
+
+def test_information_cascade_uses_one_fixed_decision_construct():
+    result = get_model("information-cascades").run(sweeps=False, circuits=False)
+    assert "p(adopt)" in result.analysis["decisions"][0]
+    assert "p(adopt | decision alone)" in result.analysis["decisions"][0]
+    assert "p(supportive | signal alone)" not in result.analysis["decisions"][0]
+    assert 0.0 < result.analysis["classical"]["prediction"]["classical posterior after the observed decisions"] < 1.0
