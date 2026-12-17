@@ -12,7 +12,7 @@ authors:
 repository-code: "https://github.com/WileQ/QCog"
 license: MIT
 type: software
-version: 0.1.0
+version: 0.1.1
 date-released: "2026-10-11"
 keywords:
   - quantum cognition
