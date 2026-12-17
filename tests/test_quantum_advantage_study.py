@@ -66,7 +66,7 @@ def test_study_reports_where_the_classical_model_survives(study_results):
     assert "joints" in caveats
 
 
-def test_the_reported_report_and_results_exist():
+def test_the_reported_report_and_results_exist(tmp_path):
     assert (STUDY / "REPORT.md").exists()
     assert (STUDY / "results.json").exists()
     figures = sorted((STUDY / "figures").glob("*.png"))
@@ -74,6 +74,16 @@ def test_the_reported_report_and_results_exist():
     report = (STUDY / "REPORT.md").read_text(encoding="utf-8")
     for figure in figures:
         assert f"figures/{figure.name}" in report, figure.name
+
+    # A brand-new --out directory must be created with its figures subdirectory.
+    fresh = tmp_path / "fresh-study"
+    completed = subprocess.run(
+        [sys.executable, str(STUDY / "run_study.py"), "--out", str(fresh),
+         "--cases", "superposition-vs-ignorance"],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=300,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert (fresh / "figures" / "superposition-vs-ignorance.png").exists()
 
 
 def test_study_figures_are_graphs():
